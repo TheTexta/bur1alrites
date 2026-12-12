@@ -37,6 +37,18 @@ described in [database setup](configuration.md#database-initialization).
   On the same page, finalization can be retried without resending the source.
 - The server reserves the gallery row and promotes the completed incoming object
   to its final key. The HLS worker generates delivery objects and publishes status.
+  Finalization verifies the final object's upload ownership, length and media
+  type. With the server-only `HLS_JOBS_ENABLED=true` producer enabled, it durably
+  enqueues that upload identity before deleting staging or acknowledging success.
+  The producer is off by default and must follow the [release gates](media-jobs-release.md).
+
+Promotion and enqueue are not a cross-service transaction. A failed/uncertain
+enqueue retains staging and returns an error; retry finalization on the same page
+with the same signed session, not a new source upload. An already-owned final
+object is re-enqueued without another copy. Duplicate enqueue does not reset
+leases, backoff or completed work. A crash between promotion and enqueue remains
+repairable by the periodic worker scan. This does not add upload resume; an
+expired 24-hour session needs operator reconciliation rather than token renewal.
 
 The `/api/admin/upload` protocol uses POST to initialize, PATCH to sign parts,
 PUT to complete/queue the clip, and DELETE to abort. Signed sessions expire after

@@ -66,5 +66,6 @@ npm start
 - [Admin access and upload workflow](docs/admin-gallery.md)
 - [Playback behavior and rendering boundaries](docs/playback.md)
 - [Media worker](media-worker/README.md) and [processing operations](docs/media-processing.md)
+- [Job-processing release and rollback gates](docs/media-jobs-release.md) (local preparation only)
 - [Storage, shared delivery and rollback](docs/storage.md)
 - [Retained Cloudflare Worker](cloudflare-assets/README.md) and [historical rollout evidence](cloudflare-assets/ROLLOUT.md)

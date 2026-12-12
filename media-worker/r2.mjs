@@ -23,7 +23,7 @@ export async function headObject(key) {
   try { return await r2Client().send(objectCommand(HeadObjectCommand, key)); }
   catch (error) { if (error?.$metadata?.httpStatusCode === 404) return null; throw error; }
 }
-export async function getObject(key) { return r2Client().send(objectCommand(GetObjectCommand, key)); }
+export async function getObject(key, values = {}) { return r2Client().send(objectCommand(GetObjectCommand, key, values)); }
 export async function putObject(key, body, contentType, cacheControl, metadata = {}) {
   return r2Client().send(objectCommand(PutObjectCommand, key, { Body: body, ContentType: contentType, CacheControl: cacheControl, Metadata: metadata }));
 }

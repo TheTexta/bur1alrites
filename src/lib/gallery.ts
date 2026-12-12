@@ -139,3 +139,13 @@ export async function reserveGalleryUpload(sessionId: string, item: GalleryItem)
   if (!response.ok) throw new GalleryRequestError("Could not reserve gallery upload.", response.status);
   return ((await response.json()) as GalleryRow[])[0];
 }
+
+// Default-off rollout gate, server-only. A lost enqueue response is retried by
+// the existing finalization retry, with the same durable upload identity.
+export async function enqueueGalleryProcessing(sessionId: string) {
+  if (process.env.HLS_JOBS_ENABLED !== "true") return;
+  const response = await galleryRequest("rpc/enqueue_gallery_processing", {
+    method: "POST", body: JSON.stringify({ session_id: sessionId }), signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new GalleryRequestError("Could not queue gallery processing.", response.status);
+}

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_SOURCE_BYTES, readUploadSession, signUploadSession, type UploadSession } from "@/lib/r2/upload-session";
 
-const mock = vi.hoisted(() => ({ authorized: true, send: vi.fn(), head: vi.fn(), copy: vi.fn(), remove: vi.fn(), gallery: vi.fn(), reserve: vi.fn(), configured: vi.fn() }));
+const mock = vi.hoisted(() => ({ authorized: true, send: vi.fn(), head: vi.fn(), copy: vi.fn(), remove: vi.fn(), gallery: vi.fn(), reserve: vi.fn(), enqueue: vi.fn(), configured: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ requirePortfolioAdmin: async () => mock.authorized ? null : Response.json({ error: "Sign in." }, { status: 401 }) }));
-vi.mock("@/lib/gallery", () => ({ galleryUploadIsConfigured: mock.configured, getGalleryItem: mock.gallery, reserveGalleryUpload: mock.reserve, GalleryRequestError: class extends Error { status = 409; } }));
+vi.mock("@/lib/gallery", () => ({ galleryUploadIsConfigured: mock.configured, getGalleryItem: mock.gallery, reserveGalleryUpload: mock.reserve, enqueueGalleryProcessing: mock.enqueue, GalleryRequestError: class extends Error { status = 409; } }));
 vi.mock("../../../../../media-worker/r2.mjs", () => ({ r2Configuration: () => ({ secretAccessKey: "test-secret" }), r2Bucket: () => "bur1alrites", r2Client: () => ({ send: mock.send }), objectCommand: (Command: new (input: unknown) => unknown, key: string, input: object = {}) => new Command({ Bucket: "bur1alrites", Key: key, ...input }), headObject: mock.head, copyObject: mock.copy, deleteObject: mock.remove }));
 import { POST, PATCH, PUT, DELETE } from "./route";
 
@@ -18,6 +18,7 @@ beforeEach(() => {
   mock.configured.mockResolvedValue(true); mock.gallery.mockResolvedValue(null); mock.head.mockResolvedValue(null);
   mock.send.mockResolvedValue({ UploadId: "multipart-id" }); mock.copy.mockResolvedValue({}); mock.remove.mockResolvedValue({});
   mock.reserve.mockResolvedValue({ ...metadata, upload_session_id: session.id, status: "processing" });
+  mock.enqueue.mockResolvedValue(undefined);
 });
 
 describe("admin multipart lifecycle", () => {
@@ -68,23 +69,31 @@ describe("admin multipart lifecycle", () => {
     expect(mock.reserve).not.toHaveBeenCalled();
   });
   it("promotes an owned completed source only after reserving the slug", async () => {
-    mock.head.mockImplementation(async key => key === session.key ? { ContentLength: 13, ContentType: "video/quicktime", ETag: '"source"', Metadata: { "upload-session-id": session.id } } : null);
+    let promoted = false;
+    mock.copy.mockImplementation(async () => { promoted = true; });
+    mock.head.mockImplementation(async key => key === session.key || promoted ? { ContentLength: 13, ContentType: "video/quicktime", ETag: '"source"', Metadata: { "upload-session-id": session.id } } : null);
     expect((await PUT(request("PUT", token()))).status).toBe(201);
     expect(mock.reserve).toHaveBeenCalledWith(session.id, metadata);
     expect(mock.copy).toHaveBeenCalledWith(session.key, "portfolio-images/test-clip.mov", { CopySourceIfMatch: '"source"', IfNoneMatch: "*" });
     expect(mock.reserve.mock.invocationCallOrder[0]).toBeLessThan(mock.copy.mock.invocationCallOrder[0]);
+    expect(mock.enqueue).toHaveBeenCalledExactlyOnceWith(session.id);
+    expect(mock.copy.mock.invocationCallOrder[0]).toBeLessThan(mock.enqueue.mock.invocationCallOrder[0]);
+    expect(mock.enqueue.mock.invocationCallOrder[0]).toBeLessThan(mock.remove.mock.invocationCallOrder[0]);
     expect(mock.remove).toHaveBeenCalledWith(session.key);
   });
   it("returns the same item after a lost completion response without copying again", async () => {
     const item = { ...metadata, upload_session_id: session.id };
-    mock.head.mockResolvedValue({ ContentLength: 13, Metadata: { "upload-session-id": session.id } }); mock.gallery.mockResolvedValue(item);
+    mock.head.mockResolvedValue({ ContentLength: 13, ContentType: "video/quicktime", Metadata: { "upload-session-id": session.id } }); mock.gallery.mockResolvedValue(item);
     const response = await PUT(request("PUT", token()));
     expect(response.status).toBe(200); expect((await response.json()).item).toEqual(item);
     expect(mock.copy).not.toHaveBeenCalled();
+    expect(mock.enqueue).toHaveBeenCalledExactlyOnceWith(session.id);
   });
   it("recovers when R2 completed the multipart object but its response was lost", async () => {
     let completed = false;
-    mock.head.mockImplementation(async key => key === session.key && completed ? { ContentLength: 13, ContentType: "video/quicktime", ETag: '"source"', Metadata: { "upload-session-id": session.id } } : null);
+    let promoted = false;
+    mock.copy.mockImplementation(async () => { promoted = true; });
+    mock.head.mockImplementation(async key => (key === session.key && completed) || promoted ? { ContentLength: 13, ContentType: "video/quicktime", ETag: '"source"', Metadata: { "upload-session-id": session.id } } : null);
     mock.send.mockImplementation(async command => {
       if (command.constructor.name === "ListPartsCommand") return { Parts: [{ PartNumber: 1, Size: 13, ETag: '"part"' }] };
       completed = true;
@@ -106,5 +115,41 @@ describe("admin multipart lifecycle", () => {
     expect(mock.copy).not.toHaveBeenCalled();
     expect((await DELETE(request("DELETE", token()))).status).toBe(200);
     expect(mock.remove).toHaveBeenCalledWith(session.key);
+  });
+  it("does not enqueue or remove staging when promotion cannot be verified", async () => {
+    mock.head.mockImplementation(async key => key === session.key ? { ContentLength: 13, ContentType: "video/quicktime", ETag: '"source"', Metadata: { "upload-session-id": session.id } } : null);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await PUT(request("PUT", token()))).status).toBe(500);
+      expect(mock.copy).toHaveBeenCalledOnce();
+      expect(mock.enqueue).not.toHaveBeenCalled();
+      expect(mock.remove).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
+  });
+  it("retries an uncertain enqueue after owned promotion, without a new copy or staging deletion before acknowledgement", async () => {
+    const item = { ...metadata, upload_session_id: session.id, status: "processing" };
+    mock.head.mockResolvedValue({ ContentLength: 13, ContentType: "video/quicktime", Metadata: { "upload-session-id": session.id } });
+    mock.gallery.mockResolvedValue(item);
+    mock.enqueue.mockRejectedValueOnce(new Error("Lost enqueue response."));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await PUT(request("PUT", token()))).status).toBe(500);
+      expect(mock.remove).not.toHaveBeenCalled();
+      expect((await PUT(request("PUT", token()))).status).toBe(200);
+      expect(mock.enqueue).toHaveBeenCalledTimes(2);
+      expect(mock.copy).not.toHaveBeenCalled();
+      expect(mock.reserve).not.toHaveBeenCalled();
+      expect(mock.remove).toHaveBeenCalledExactlyOnceWith(session.key);
+    } finally { log.mockRestore(); }
+  });
+  it.each([
+    { ContentLength: 12, ContentType: "video/quicktime", Metadata: { "upload-session-id": session.id } },
+    { ContentLength: 13, ContentType: "video/mp4", Metadata: { "upload-session-id": session.id } },
+  ])("never enqueues a mismatched final object", async final => {
+    mock.head.mockResolvedValue(final);
+    mock.gallery.mockResolvedValue({ ...metadata, upload_session_id: session.id });
+    expect((await PUT(request("PUT", token()))).status).toBe(409);
+    expect(mock.enqueue).not.toHaveBeenCalled();
+    expect(mock.remove).not.toHaveBeenCalled();
   });
 });

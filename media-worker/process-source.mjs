@@ -45,6 +45,41 @@ export function sourceSlug(sourceName) {
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+// Job-only pinning across preflight HEAD, processor HEAD and conditional GET.
+// ETag alone does not cover ownership/fingerprint metadata changes.
+function matchesSourceSnapshot(actual, expected) {
+  const modified = expected?.LastModified?.getTime?.();
+  return Boolean(actual && expected &&
+    typeof expected.ETag === "string" && expected.ETag.length > 0 &&
+    Number.isSafeInteger(expected.ContentLength) && expected.ContentLength > 0 &&
+    typeof expected.Metadata?.["upload-session-id"] === "string" && expected.Metadata["upload-session-id"].length > 0 &&
+    typeof expected.ContentType === "string" && expected.ContentType.length > 0 &&
+    Number.isFinite(modified) && actual.LastModified?.getTime?.() === modified &&
+    actual.ETag === expected.ETag && actual.ContentLength === expected.ContentLength &&
+    actual.ContentType === expected.ContentType &&
+    actual.Metadata?.["upload-session-id"] === expected.Metadata["upload-session-id"] &&
+    actual.Metadata?.["hls-source-version"] === expected.Metadata["hls-source-version"]);
+}
+
+// Import-safe streaming adapter, shared by the real worker and offline tests.
+export function createSourceDownloader({ getObject, createWriteStream, pipeline }) {
+  return async function downloadObject(objectPath, destinationPath, expectedSource) {
+    const pinned = expectedSource !== undefined;
+    if (pinned && !matchesSourceSnapshot(expectedSource, expectedSource)) {
+      throw new Error("Job source snapshot is invalid.");
+    }
+    const object = pinned
+      ? await getObject(objectPath, { IfMatch: expectedSource.ETag })
+      : await getObject(objectPath);
+    if (pinned && !matchesSourceSnapshot(object, expectedSource)) {
+      object?.Body?.destroy?.();
+      throw new Error("Job source changed before download.");
+    }
+    if (!object.Body) throw new Error(`Could not stream ${objectPath}: empty response body.`);
+    await pipeline(object.Body, createWriteStream(destinationPath));
+  };
+}
+
 function buildMasterPlaylist(variants, version, frameRate) {
   const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"];
   for (const variant of variants) {
@@ -64,23 +99,29 @@ export function createSourceProcessor({
   inspectVideo, encodeVariant, createPoster, statfs, tmpdir, mkdtemp, mkdir,
   listFiles, readFile, rm, log,
 }, { sourcePrefix = "portfolio-images" } = {}) {
-  return async function processSource(source) {
+  return async function processSource(source, { assertActive = () => {}, expectedSource } = {}) {
     const slug = sourceSlug(source.name);
+    const setStatus = async (...args) => { await assertActive(); return updateCatalogStatus(...args); };
+    const publish = async (...args) => { await assertActive(); return uploadObject(...args); };
     try {
+      await assertActive();
       const sourceMetadata = await headObject(source.name);
+      if (expectedSource !== undefined && !matchesSourceSnapshot(sourceMetadata, expectedSource)) {
+        throw new Error("Job source changed before processing.");
+      }
       if (!sourceMetadata) return;
       const version = sourceVersion({ ...source, ...sourceMetadata });
       const basePath = `${sourcePrefix}/streams/${slug}`;
       const masterPath = `${basePath}/master.m3u8`;
       const currentMaster = await readObjectIfPresent(masterPath);
       if (currentMaster?.toString("utf8").includes(`${version}/`)) {
-        await updateCatalogStatus(slug, "published");
+        await setStatus(slug, "published");
         log(`skip  ${source.name} (${version} already published)`);
         return;
       }
 
       log(`start ${source.name} (${version})`);
-      await updateCatalogStatus(slug, "processing");
+      await setStatus(slug, "processing");
       const sourceBytes = Number(source.metadata?.size ?? 0);
       if (sourceBytes > 0) {
         const { bavail, bsize } = await statfs(tmpdir());
@@ -93,32 +134,37 @@ export function createSourceProcessor({
       const workDirectory = await mkdtemp(join(tmpdir(), "bur1alrites-hls-"));
       try {
         const sourcePath = join(workDirectory, `source${extname(source.name).toLowerCase()}`);
-        await downloadObject(source.name, sourcePath);
+        await assertActive();
+        if (expectedSource !== undefined) await downloadObject(source.name, sourcePath, expectedSource);
+        else await downloadObject(source.name, sourcePath);
+        await assertActive();
         const video = await inspectVideo(sourcePath);
         const variants = buildVariants(video);
         const versionPath = `${basePath}/${version}`;
         for (const variant of variants) {
+          await assertActive();
           const variantDirectory = join(workDirectory, variant.id);
           await mkdir(variantDirectory, { recursive: true });
           await encodeVariant(sourcePath, variantDirectory, variant, video.frameRate);
         }
         const posterPath = join(workDirectory, "poster.jpg");
+        await assertActive();
         await createPoster(sourcePath, posterPath, video);
         for (const filePath of await listFiles(workDirectory)) {
           if (filePath === sourcePath || filePath === posterPath) continue;
           const relativePath = relative(workDirectory, filePath).replaceAll("\\", "/");
-          await uploadObject(`${versionPath}/${relativePath}`, await readFile(filePath), contentTypeFor(filePath), VERSIONED_CACHE_CONTROL);
+          await publish(`${versionPath}/${relativePath}`, await readFile(filePath), contentTypeFor(filePath), VERSIONED_CACHE_CONTROL);
         }
-        await uploadObject(`${sourcePrefix}/posters/${slug}.jpg`, await readFile(posterPath), "image/jpeg", CURRENT_CACHE_CONTROL);
-        await uploadObject(masterPath, Buffer.from(buildMasterPlaylist(variants, version, video.frameRate), "utf8"), HLS_MANIFEST_MIME_TYPE, CURRENT_CACHE_CONTROL);
-        await updateCatalogStatus(slug, "published");
+        await publish(`${sourcePrefix}/posters/${slug}.jpg`, await readFile(posterPath), "image/jpeg", CURRENT_CACHE_CONTROL);
+        await publish(masterPath, Buffer.from(buildMasterPlaylist(variants, version, video.frameRate), "utf8"), HLS_MANIFEST_MIME_TYPE, CURRENT_CACHE_CONTROL);
+        await setStatus(slug, "published");
         log(`done  ${source.name} (${variants.map(({ id }) => id).join(", ")})`);
       } finally {
         await rm(workDirectory, { force: true, recursive: true });
       }
     } catch (error) {
       try {
-        await updateCatalogStatus(slug, "failed", String(error.message ?? error));
+        await setStatus(slug, "failed", String(error.message ?? error));
       } catch (statusError) {
         log(`failed to update catalog for ${source.name}`, statusError);
       }

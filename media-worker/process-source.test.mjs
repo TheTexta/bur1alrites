@@ -122,4 +122,30 @@ describe("importable source processing operation", () => {
     await f.process(source);
     expect(f.effects.updateCatalogStatus).not.toHaveBeenCalled();
   });
+  it("stops after a lost job lease during encoding, cleans scratch, and does not publish or overwrite catalogue status", async () => {
+    const f = fixture();
+    let active = true;
+    f.effects.encodeVariant.mockImplementation(async () => { active = false; });
+    const assertActive = () => { if (!active) throw new Error("Lease lost"); };
+    await expect(f.process(source, { assertActive })).rejects.toThrow("Lease lost");
+    expect(f.effects.encodeVariant).toHaveBeenCalledOnce();
+    expect(f.effects.uploadObject).not.toHaveBeenCalled();
+    expect(f.effects.updateCatalogStatus).toHaveBeenCalledExactlyOnceWith("my-clip", "processing");
+    expect(f.effects.rm).toHaveBeenCalledOnce();
+  });
+  it("guards stable-master publication after earlier immutable uploads, retaining manifest-last semantics", async () => {
+    const f = fixture();
+    let active = true;
+    f.effects.uploadObject.mockImplementation(async key => {
+      f.events.push(["upload", key]);
+      if (key.endsWith("posters/my-clip.jpg")) active = false;
+    });
+    await expect(f.process(source, {
+      assertActive: () => { if (!active) throw new Error("Lease lost"); },
+    })).rejects.toThrow("Lease lost");
+    expect(f.effects.uploadObject).toHaveBeenCalledTimes(10);
+    expect(f.events.some(([kind, key]) => kind === "upload" && key === master)).toBe(false);
+    expect(f.effects.updateCatalogStatus).toHaveBeenCalledExactlyOnceWith("my-clip", "processing");
+    expect(f.effects.rm).toHaveBeenCalledOnce();
+  });
 });

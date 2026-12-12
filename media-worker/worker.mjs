@@ -1,5 +1,8 @@
 import { r2Configuration, listObjects as listR2Objects, headObject, getObject, putObject, deleteObject } from "./r2.mjs";
-import { createSourceProcessor } from "./process-source.mjs";
+import { createSourceDownloader, createSourceProcessor } from "./process-source.mjs";
+import { createWorkerMonitor } from "./monitor.mjs";
+import { createWorkerCycle } from "./run-cycle.mjs";
+import { createJobClient, createJobLoop, createJobRunner } from "./jobs.mjs";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,6 +30,7 @@ const HLS_SEGMENT_SECONDS = positiveInteger(
 const HLS_PRESET = process.env.HLS_FFMPEG_PRESET ?? "slow";
 const SOURCE_OBJECT_FILTER = process.env.HLS_SOURCE_OBJECT?.trim() ?? "";
 const RUN_ONCE = process.argv.includes("--once");
+const USE_JOBS = process.env.HLS_JOBS_ENABLED === "true" && !RUN_ONCE && !SOURCE_OBJECT_FILTER;
 const CATALOG_ENABLED = Boolean(SUPABASE_URL && SERVICE_ROLE_KEY);
 
 function positiveInteger(value, fallback) {
@@ -109,11 +113,7 @@ async function removeAbandonedUploads() {
   }
 }
 
-async function downloadObject(objectPath, destinationPath) {
-  const object = await getObject(objectPath);
-  if (!object.Body) throw new Error(`Could not stream ${objectPath}: empty response body.`);
-  await pipeline(object.Body, createWriteStream(destinationPath));
-}
+const downloadObject = createSourceDownloader({ getObject, createWriteStream, pipeline });
 
 async function readObjectIfPresent(objectPath) {
   try {
@@ -316,10 +316,33 @@ async function listFiles(directory) {
   return files;
 }
 
+const jobClient = createJobClient(catalogRequest);
+const monitor = createWorkerMonitor({
+  sampleScratch: async () => {
+    const { bavail, bsize } = await statfs(tmpdir());
+    return bavail * bsize;
+  },
+  sampleQueue: USE_JOBS ? signal => jobClient.stats(signal) : undefined,
+  emit: line => console.log(line),
+});
+
 const processSource = createSourceProcessor({
-  headObject, readObjectIfPresent, downloadObject, uploadObject, updateCatalogStatus,
-  inspectVideo, encodeVariant, createPoster, statfs, tmpdir, mkdtemp, mkdir,
-  listFiles, readFile, rm, log: (...args) => console.log(...args),
+  headObject: monitor.track("metadata", headObject),
+  readObjectIfPresent: monitor.track("manifest", readObjectIfPresent),
+  downloadObject: monitor.track("download", downloadObject),
+  uploadObject: monitor.track("upload", uploadObject),
+  updateCatalogStatus: monitor.track("catalog", updateCatalogStatus),
+  inspectVideo: monitor.track("probe", inspectVideo),
+  encodeVariant: monitor.track("encode", encodeVariant),
+  createPoster: monitor.track("poster", createPoster),
+  statfs: monitor.track("disk", statfs),
+  tmpdir,
+  mkdtemp: monitor.track("scratch", mkdtemp),
+  mkdir: monitor.track("scratch", mkdir),
+  listFiles: monitor.track("upload", listFiles),
+  readFile: monitor.track("upload", readFile),
+  rm: monitor.track("scratch_cleanup", rm),
+  log: (...args) => console.log(...args),
 }, { sourcePrefix: SOURCE_PREFIX });
 
 function isSourceVideo(source) {
@@ -331,43 +354,56 @@ function isSourceVideo(source) {
   );
 }
 
-async function runCycle() {
-  await removeAbandonedUploads().catch((error) => {
-    console.error("Could not clean up abandoned uploads.", error);
-  });
-  const objects = await listObjects(`${SOURCE_PREFIX}/`);
-  const sources = objects
-    .filter(isSourceVideo)
-    .filter(
-      (source) =>
-        !SOURCE_OBJECT_FILTER ||
-        source.name === `${SOURCE_PREFIX}/${SOURCE_OBJECT_FILTER.replace(/^\/+/, "")}`,
-    );
-
-  console.log(`Scanning ${sources.length} video master${sources.length === 1 ? "" : "s"}.`);
-
-  for (const source of sources) {
-    try {
-      await processSource(source);
-    } catch (error) {
-      console.error(`failed ${source.name}`, error);
-    }
-  }
-}
+const runCycle = createWorkerCycle({
+  monitor,
+  cleanup: removeAbandonedUploads,
+  listSources: async () => {
+    // Include enqueues that committed while the R2 listing was paginating.
+    const sources = await listObjects(`${SOURCE_PREFIX}/`);
+    const exclusions = new Set(USE_JOBS
+      ? (await jobClient.exclusions()).map(item => `${SOURCE_PREFIX}/${item.slug}.${item.extension}`)
+      : []);
+    return sources
+      .filter(isSourceVideo)
+      .filter(source => !exclusions.has(source.name))
+      .filter(source => !SOURCE_OBJECT_FILTER ||
+        source.name === `${SOURCE_PREFIX}/${SOURCE_OBJECT_FILTER.replace(/^\/+/, "")}`);
+  },
+  processSource,
+  log: message => console.log(message),
+  logFailure: (kind, source, error) => {
+    if (kind === "cleanup") console.error("Could not clean up abandoned uploads.", error);
+    else console.error(`failed ${source.name}`, error);
+  },
+});
 
 async function main() {
+  monitor.start();
   requireConfiguration();
 
+  const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+  if (USE_JOBS) {
+    const step = createJobLoop({
+      runJob: createJobRunner({
+        client: jobClient, headObject, processSource, updateCatalogStatus, monitor, sourcePrefix: SOURCE_PREFIX,
+        logFailure: () => console.error("HLS job attempt failed; it remains scheduled for retry."),
+      }),
+      runScan: runCycle, sleep,
+    }, POLL_INTERVAL_SECONDS * 1_000);
+    while (true) await step();
+  }
   do {
     await runCycle();
 
     if (!RUN_ONCE) {
-      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_SECONDS * 1_000));
+      await sleep(POLL_INTERVAL_SECONDS * 1_000);
     }
   } while (!RUN_ONCE);
+  monitor.stop();
 }
 
 main().catch((error) => {
+  monitor.stop(true);
   console.error("HLS worker failed to start.", error);
   process.exit(1);
 });

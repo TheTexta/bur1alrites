@@ -3,7 +3,7 @@ import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMult
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { NextResponse } from "next/server";
 
-import { galleryUploadIsConfigured, GalleryRequestError, getGalleryItem, reserveGalleryUpload } from "@/lib/gallery";
+import { enqueueGalleryProcessing, galleryUploadIsConfigured, GalleryRequestError, getGalleryItem, reserveGalleryUpload } from "@/lib/gallery";
 import { buildPortfolioStoragePath, portfolioImageBasePath } from "@/lib/portfolio/config";
 import { requirePortfolioAdmin } from "@/lib/supabase/admin";
 import { MAX_SOURCE_BYTES, UPLOAD_PART_BYTES, SOURCE_CONTENT_TYPES, signUploadSession, readUploadSession, validateUploadParts, type UploadSession } from "@/lib/r2/upload-session";
@@ -58,7 +58,7 @@ function sessionFrom(body: { session?: unknown } | null) {
 
 function failed(error: unknown) {
   if (error instanceof GalleryRequestError && error.status === 409) return NextResponse.json({ error: "A clip with that slug already exists." }, { status: 409 });
-  if (error instanceof GalleryRequestError && error.status === 404) return NextResponse.json({ error: "Apply the R2 upload reservation migration before uploading." }, { status: 503 });
+  if (error instanceof GalleryRequestError && error.status === 404) return NextResponse.json({ error: "Apply the required gallery upload migrations before uploading." }, { status: 503 });
   // Never log signed upload URLs, tokens, or SDK request details.
   console.error("Portfolio upload operation failed.", { name: error instanceof Error ? error.name : "UnknownError" });
   return NextResponse.json({ error: "The upload could not be completed. Retry or check server configuration." }, { status: 500 });
@@ -117,7 +117,11 @@ export async function PUT(request: Request) {
     const final = await headObject(destination);
     if (final) {
       const item = await getGalleryItem(session.metadata.slug);
-      if (final.Metadata?.["upload-session-id"] === session.id && final.ContentLength === session.size && item?.upload_session_id === session.id) return NextResponse.json({ item });
+      if (final.Metadata?.["upload-session-id"] === session.id && final.ContentLength === session.size && final.ContentType === SOURCE_CONTENT_TYPES[session.metadata.extension] && item?.upload_session_id === session.id) {
+        await enqueueGalleryProcessing(session.id);
+        await deleteObject(session.key).catch(() => console.error("Staging cleanup will be retried by the worker."));
+        return NextResponse.json({ item });
+      }
       return NextResponse.json({ error: "A clip with that slug already exists." }, { status: 409 });
     }
     let source = await headObject(session.key);
@@ -141,8 +145,11 @@ export async function PUT(request: Request) {
       await copyObject(session.key, destination, { CopySourceIfMatch: source.ETag, IfNoneMatch: "*" });
     } catch (error) {
       const existing = await headObject(destination);
-      if (existing?.Metadata?.["upload-session-id"] !== session.id || existing.ContentLength !== session.size) throw error;
+      if (existing?.Metadata?.["upload-session-id"] !== session.id || existing.ContentLength !== session.size || existing.ContentType !== SOURCE_CONTENT_TYPES[session.metadata.extension]) throw error;
     }
+    const promoted = await headObject(destination);
+    if (promoted?.Metadata?.["upload-session-id"] !== session.id || promoted.ContentLength !== session.size || promoted.ContentType !== SOURCE_CONTENT_TYPES[session.metadata.extension]) throw new Error("Could not verify promoted source.");
+    await enqueueGalleryProcessing(session.id);
     await deleteObject(session.key).catch(() => console.error("Staging cleanup will be retried by the worker."));
     return NextResponse.json({ item }, { status: 201 });
   } catch (error) { return failed(error); }

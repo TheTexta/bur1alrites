@@ -16,6 +16,7 @@ Supabase and R2 variables. Additional settings:
 | `HLS_POLL_INTERVAL_SECONDS` | `300` | Delay after each processing cycle. |
 | `HLS_SEGMENT_SECONDS` | `4` | HLS segment duration. |
 | `HLS_FFMPEG_PRESET` | `slow` | FFmpeg encoding preset. |
+| `HLS_JOBS_ENABLED` | Off | Only exact `true` enables consumption, independently from the application producer. `--once` or a nonempty source filter overrides this to scan-only. |
 
 The worker streams top-level MOV/MP4 masters to temporary disk and encodes one
 source at a time. Reserve room for the source plus all outputs; the preflight
@@ -33,6 +34,119 @@ Each cycle first cleans completed incoming objects older than 48 hours and
 unfinalized processing reservations when their final key is absent.
 This cleanup is not narrowed by `HLS_SOURCE_OBJECT`.
 
+## Heartbeat and job processing
+
+The worker emits JSON `media_worker_heartbeat` at startup, every 30 seconds and
+on normal `--once` completion or caught fatal exit. Signal termination, a killed
+process and a blocked event loop do not guarantee a final record. These new
+records contain fixed state/activity labels, timestamps, monotonic elapsed ages,
+counters and temporary-disk capacity, never keys, job IDs, URLs, credentials or
+error text. Existing free-text logs are unchanged and are not covered by that
+redaction.
+
+`activity_age_ms` tracks the current IO/encoder step and `scan_age_ms` the whole
+scan. Timer ticks and lease renewal never reset these work ages or assert health.
+`last_successful_scan_age_ms` resets only after a complete scan with no cleanup,
+listing or source failures, including fingerprint reuse without a new encode.
+`sources_checked_total` counts completed scan/job attempts, including skips and
+failures; `source_failures_total` includes jobs, while scan counters and
+`scan_has_failures` describe reconciliation only.
+
+Disk sampling uses asynchronous single-flight `statfs(tmpdir())`. Missing, failed
+or older-than-90-second samples report `scratch_available_bytes: null`, not free
+capacity. Sample age, pending state and failure count expose a hung sampler.
+This adds no dependency, port, probe, environment setting or restart policy.
+Choose workload-aware stall/capacity thresholds before installing health probes.
+
+### Default-off job consumer
+
+Migration `202612120005_gallery_processing_jobs.sql` adds an RLS-enabled
+`bur1alrites_private.gallery_processing` table and service-role-only RPCs.
+There is one durable readiness/lease record per immutable upload, not a generic
+queue or a replacement for catalogue status. A reservation alone is not ready;
+the authorized application verifies R2 promotion before enqueueing. Direct table
+access is revoked even for the service role, and the migration asserts effective
+RPC grants, including inherited PUBLIC privileges.
+
+In job mode the sole encoder polls SQL every five seconds, verifies the claimed
+source's upload ownership, and runs the existing sequential processor. A
+120-second lease renews every 30 seconds; renewal IO is single-flight and RPCs
+time out after ten seconds. Lost/expired leases stop subsequent uploads/catalogue
+writes at processor checkpoints. An in-flight encode may finish before retry;
+obsolete tokens cannot renew or finish. Failures retry indefinitely at
+15/30/60/120/240 seconds, then a 300-second cap.
+
+Job processing pins the preflight HEAD snapshot. The processor's entry HEAD must
+match session, ETag, length, content type, modification time and optional source
+fingerprint before even reusing a manifest. Download uses `If-Match` and verifies
+the GET response metadata before consuming bytes. Missing/changed sources fail
+retryably; mismatched streams are destroyed and scratch is cleaned without
+encoding/publication. This is not a new full-file checksum or R2 write fencing.
+Legacy scans retain disappeared-source skipping and unconditional downloads.
+
+Reconciliation and 48-hour staging cleanup remain serialized between jobs.
+The configured scan interval starts after each completed scan; the first scan
+in job mode is due after that interval, not immediately on startup. A long
+encode delays a due scan. After listing R2, the worker requests all pending/
+backoff exclusions as one JSON array so PostgREST row limits cannot truncate it.
+Completed and old/un-enqueued sources remain repairable. An old producer/new
+consumer or a new producer/scan-only consumer remains repairable through scans.
+
+**Run exactly one encoder**, including scanners and targeted repairs. Leases
+serialize live job claims, not R2 writes: an already-started request can commit
+after lease loss. They do not make multiple replicas or automatic takeover of
+a still-running process safe. Stop and confirm the old worker and FFmpeg children
+dead before replacement. Existing Compose restart behavior is unchanged, not a
+new fencing or takeover guarantee.
+
+### Queue observations
+
+Only job-mode heartbeats include this exact additional structure:
+
+```ts
+queue: {
+  status: "ok" | "unknown" | "error" | "stale";
+  age_ms: number | null;
+  value: null | {
+    depth: number; runnable: number; delayed: number; leased: number;
+    expired_leases: number; oldest_wait_ms: number | null;
+  };
+}
+```
+
+`queue` is absent with the worker gate off or in `--once`/source-filter modes.
+`public.gallery_processing_queue_stats()` is a service-role-only SECURITY DEFINER
+RPC with an empty search path. It returns exactly these six aggregate fields,
+never queue identities.
+
+Counts include only incomplete records, including archived jobs awaiting
+acknowledgement. A lease is live only when its expiry is strictly in the future.
+Among other records, `available_at <=` sample time is runnable; future availability
+is delayed. Thus `depth = runnable + delayed + leased`. `expired_leases` includes
+expired-but-delayed records and is a subset, not another partition.
+`oldest_wait_ms` is the largest floored wait since availability among runnable
+records, or null if none. Runnable is per-row eligibility, not an immediate claim
+promise while the single consumer has another lease. All fields come from one
+database snapshot and are not extrapolated as the cached result ages.
+
+Sampling starts asynchronously after each heartbeat, including startup, without
+awaiting or changing encoder activity. It is single-flight with a ten-second
+timeout. Even an adapter ignoring abort cannot accumulate requests or accept late
+results. `unknown` means no completed attempt; `ok` means a validated sample;
+`error` means failure, timeout or invalid response. `age_ms` is monotonic age since
+the latest completed attempt, including errors, or null before any completion.
+Older than 90 seconds becomes `stale` regardless of the preceding outcome.
+Only `ok` has a value; other states use null, never synthetic zeros or old values.
+A later successful sample replaces the observation.
+
+Offline coverage: `npm test -- media-worker src/app/api/admin/upload/route.test.ts
+src/lib/gallery-processing.test.ts supabase/migrations/gallery-processing-permissions.test.ts`.
+`node scripts/test-gallery-processing-postgres.mjs` uses only a cached
+`postgres:15-alpine` image in its own `--rm` tmpfs container, with no network,
+published ports or persistent volumes. It tests permissions, aggregates, leases,
+backoff, row-limit-safe exclusions and concurrent claims; it never pulls an image
+or connects to shared Supabase.
+
 ## Deployment boundary
 
 [`media-worker/Dockerfile`](../media-worker/Dockerfile) uses Node 22 and installs
@@ -45,6 +159,9 @@ Deploy it as a separately approved Coolify Compose resource, not inside the web
 application. The resource name/configuration in source is not evidence of its
 current live image or health. Keep prior deployment settings for rollback and
 verify playback/status after any approved worker change.
+The [job-processing release runbook](media-jobs-release.md) specifies migration,
+consumer, producer and rollback ordering. Its preparation does not authorize
+deployment or enable either gate.
 
 ## Bulk ingest
 

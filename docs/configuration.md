@@ -12,6 +12,7 @@ Choose an authorized development environment before enabling admin operations.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase API URL. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public client key for the same Supabase project. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only gallery and Auth administration. |
+| `HLS_JOBS_ENABLED` | Default off. Only exact `true` enables the application enqueue producer; the worker has its own independent environment gate. Apply migration `202612120005` first. |
 | `NEXT_PUBLIC_SITE_URL` | Site origin; also included in provisioned upload CORS. |
 | `NEXT_PUBLIC_PORTFOLIO_IMAGE_BASE_PATH` | Object prefix, normally `portfolio-images`. |
 | `NEXT_PUBLIC_CLOUDFLARE_R2_PUBLIC_URL` | HTTPS image-delivery base, including the project prefix. |
@@ -55,6 +56,14 @@ migrations after checking its migration history.
   require service-role execution and deny `anon`/`authenticated` execution of
   `create_gallery_item` and `move_gallery_item`. Do not test grants by calling
   these mutating RPCs.
+- `202612120005_gallery_processing_jobs.sql` adds the private job/lease table and
+  six service-role-only RPCs, including aggregate-only queue statistics. Apply the
+  entire file once in one transaction as the owning database role, before either
+  job gate is enabled. It does not backfill readiness from gallery status.
+  Check shared migration-ledger versions and actual objects first; do not bulk
+  replay this repository against the shared installation. The version was selected
+  to avoid a previously observed collision, not proof of current availability.
+  See the [ordered release gates](media-jobs-release.md).
 
 This does not provision a media catalogue or copy assets. The homepage has a
 static fallback list when the gallery request fails, but still needs configured
