@@ -1,11 +1,9 @@
 "use client";
 
-import { LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
-import { Action } from "@/lib/shared-cms/react";
 
 export function AdminHeader({ hasUnsavedChanges, busy = false }: { hasUnsavedChanges: boolean; busy?: boolean }) {
   const router = useRouter();
@@ -30,11 +28,10 @@ export function AdminHeader({ hasUnsavedChanges, busy = false }: { hasUnsavedCha
   }
 
   return (
-    <div className="cms-account">
-      <Action title="Sign out" disabled={loggingOut || busy} onClick={logout}>
-        <LogOut aria-hidden="true" size={17} />
+    <div className="clip-account">
+      <button type="button" title="Sign out" disabled={loggingOut || busy} onClick={logout}>
         <span>{loggingOut ? "Signing out…" : "Sign out"}</span>
-      </Action>
+      </button>
       {error ? <p role="alert" className="cms-error">{error}</p> : null}
     </div>
   );

@@ -1,7 +1,7 @@
 .cms .cms-stack { display: grid; gap: 1.25rem; }
 .cms .cms-login { max-width: 28rem; margin: 3rem auto; }
 .cms .cms-login > * + * { margin-top: 1.5rem; }
-.cms .cms-account { display: grid; }
+.cms .clip-account { display: grid; }
 .cms .cms-error { color: var(--cms-danger); font-size: .875rem; }
 .cms .cms-section-header { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
 .cms .cms-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1.25rem; }
@@ -44,5 +44,4 @@
 .cms [aria-busy="true"] { cursor: progress; }
 @media (max-width: 44rem) {
   .cms .clip-upload { grid-template-columns: 1fr; gap: 2rem; }
-  .cms .cms-title { font-size: 2rem; }
 }

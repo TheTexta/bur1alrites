@@ -91,6 +91,13 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
   Appearance is a local preference (`dextery.cms.theme.v1`); no credentials or
   upload sessions are stored by the workspace. CMS styles are scoped to `.cms`;
   public gallery styling remains unchanged.
+  The Infrastructure Figma reference (`QccgILPVCw0Uofge2n2i3e`, nodes `117:645`,
+  `133:1005`, `133:1129`, `117:708`) supplies the ruled 32/60px masthead,
+  centred navigation, 48/20px body gutters and thin-ruled `cms-heading` titles.
+  Open **Account** for View site, Appearance and the existing guarded Sign out
+  action. The host sign-out wrapper uses `clip-account`; `cms-account` belongs
+  only to the shared disclosure tray. Refresh gallery and Sign out use `cms-link`
+  text controls without changing their handlers, disabled states or recovery.
 - Gallery status filters separate published, archived, processing and failed
   clips. The status badge shows **saved** visibility, not an unsaved selection.
   Metadata and visibility are saved per clip, with explicit unsaved/discard states.
@@ -156,7 +163,8 @@ directory (`CMS_BROWSER_ARTIFACTS` can choose the output directory). Coverage:
 load/save/order errors, drag and keyboard order/focus, saved visibility and archive
 links, actual fixture HLS playback, local upload preparation, uncertain finalization
 and same-session retry without another POST/part transfer, navigation retention,
-theme persistence, mobile overflow, sign-in and browser runtime errors.
+theme persistence, keyboard Account disclosure, a 320px open Account tray,
+mobile overflow, sign-in and browser runtime errors.
 
 This is not live Supabase/R2/CORS/worker or production-membership acceptance.
 No migrations, grants, production writes, deployment or real uploads are exercised.
@@ -172,11 +180,10 @@ No migrations, grants, production writes, deployment or real uploads are exercis
   by one same-session retry, with exactly one source POST/part transfer.
 - Desktop light/dark, mobile gallery/upload and expired-session sign-in
   screenshots were visually reviewed; narrow-screen upload wrapping was fixed.
-- The shared CMS release files were consumed unchanged; no public UI, worker,
+- The shared CMS release is pinned at 1.1.0; no public UI, worker,
   storage lifecycle or database schema changes were made.
-- A production build/live backend acceptance was not run. Turbopack cannot follow
-  this worktree's external `node_modules` symlink; local browser verification
-  used the documented Webpack development server instead.
+- `npm run build -- --webpack` passed using the dummy configuration above.
+  Webpack avoids this worktree's external `node_modules` symlink restriction.
 
 ## Separate bulk ingest
 

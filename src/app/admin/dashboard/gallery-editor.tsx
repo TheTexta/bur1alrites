@@ -193,7 +193,7 @@ export function GalleryEditor() {
       <main className="cms-body">
         <section hidden={view !== "gallery"} aria-labelledby="gallery-heading">
           <div className="cms-section-header">
-            <h1 id="gallery-heading" className="cms-title">Gallery</h1>
+            <h1 id="gallery-heading" className="cms-heading">Gallery</h1>
             <p className="cms-note">Edit clip details and control what appears in the public gallery. Changes go live when saved.</p>
           </div>
           <div className="cms-toolbar" role="group" aria-label="Filter clips by status">
@@ -214,7 +214,7 @@ export function GalleryEditor() {
           {loadError ? <Notice error>{loadError} <Action disabled={busy || hasUnsavedChanges || loading} onClick={() => void loadGallery()}>Retry gallery</Action></Notice> : null}
           <div className="cms-row">
             <p role="status" className="cms-note">{announcement}</p>
-            <Action disabled={busy || hasUnsavedChanges || loading} onClick={() => void loadGallery()}>Refresh gallery</Action>
+            <button className="cms-link" type="button" disabled={busy || hasUnsavedChanges || loading} onClick={() => void loadGallery()}>{loading ? "Refreshing…" : "Refresh gallery"}</button>
           </div>
           {!loading && !loadError && !items.some(item => filter === "all" || statusOf(item) === filter) ? (
             <Notice>{items.length ? `No ${filter} clips. Choose All clips to return to the full gallery.` : "No clips yet. Add a MOV or MP4 source to prepare your first gallery clip."}</Notice>

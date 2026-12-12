@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
@@ -61,12 +62,44 @@ export function Workspace({
   appearance?: boolean;
   className?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const tray = useId();
+  const hasAccount = Boolean(site || appearance || account);
   return (
     <div className={`cms cms-workspace ${className}`}>
-      <header className="cms-masthead">
-        <div className="cms-row">
+      <header
+        className="cms-masthead"
+        onKeyDown={(event) => {
+          if (open && event.key === "Escape" && !event.defaultPrevented) {
+            setOpen(false);
+            toggle.current?.focus();
+          }
+        }}
+      >
+        <div className="cms-bar">
           <strong className="cms-brand">{title}</strong>
-          <div className="cms-actions">
+          {navigation && (
+            <nav className="cms-nav" aria-label="Workspace">
+              {navigation}
+            </nav>
+          )}
+          {hasAccount && (
+            <button
+              className="cms-toggle"
+              ref={toggle}
+              type="button"
+              aria-controls={tray}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? "Close" : "Account"}
+            </button>
+          )}
+          <span data-header-gutter-ticks="" aria-hidden="true" />
+        </div>
+        {hasAccount && (
+          <div className="cms-account" id={tray} hidden={!open}>
             {site && (
               <a href={site} target="_blank" rel="noopener noreferrer">
                 View site
@@ -75,11 +108,6 @@ export function Workspace({
             {appearance && <ThemeSelect />}
             {account}
           </div>
-        </div>
-        {navigation && (
-          <nav className="cms-nav" aria-label="Workspace">
-            {navigation}
-          </nav>
         )}
       </header>
       {children}
@@ -147,11 +175,13 @@ export function Transfer({
     stage,
   );
   return (
-    <div className="cms-entry">
+    <div className="cms-entry cms-transfer" data-stage={stage}>
       <div className="cms-row">
         <strong>{name}</strong>
-        <span role="status">{stages[stage]}</span>
-        {busy && value != null && <span>{value}%</span>}
+        <span className="cms-actions">
+          <span role="status">{stages[stage]}</span>
+          {busy && value != null && <span>{value}%</span>}
+        </span>
       </div>
       {busy && (
         <progress
@@ -215,7 +245,7 @@ export function Review({
           tone={destructive ? "danger" : "primary"}
           onClick={onConfirm}
         >
-          {busy ? "Working…" : confirm}
+          {busy ? "Saving…" : confirm}
         </Action>
       </div>
     </dialog>

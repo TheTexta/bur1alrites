@@ -119,6 +119,16 @@ try {
   galleryFailure = false;
   await page.getByRole("button", { name: "Retry gallery", exact: true }).click();
   await clip("alpha").getByRole("heading", { name: "1. Alpha", exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Appearance", { exact: true }).isVisible(), false, "Appearance starts inside the closed Account tray");
+  assert.equal(await page.getByRole("button", { name: "Sign out", exact: true }).isVisible(), false);
+  await page.getByRole("button", { name: "Account", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.getByRole("button", { name: "Close", exact: true }).getAttribute("aria-expanded"), "true");
+  assert.equal(await page.locator(".cms-account").count(), 1, "Only the shared tray owns cms-account");
+  assert.equal(await page.getByRole("button", { name: "Sign out", exact: true }).isVisible(), true);
+  assert.equal(await page.getByRole("link", { name: "View site", exact: true }).isVisible(), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("button", { name: "Account", exact: true }).evaluate(node => document.activeElement === node), true, "Escape closes Account and restores toggle focus");
   assert.equal(await clip("beta").getByRole("link", { name: /archived clip’s public direct link/ }).getAttribute("href"), "/?video=beta");
   assert.equal(await clip("processing").getByRole("button", { name: /Play preview/ }).count(), 0);
   await page.screenshot({ path: join(artifacts, "gallery-desktop-light.png"), fullPage: true });
@@ -162,12 +172,20 @@ try {
   await check(() => document.querySelector('[data-gallery-slug="gamma"] video')?.currentTime > 0, "generated HLS preview plays fixture media");
   await clip("gamma").getByRole("button", { name: "Stop preview", exact: true }).click();
   assert.equal(await clip("gamma").getByRole("link", { name: "Inspect generated poster" }).count(), 1);
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByLabel("Appearance", { exact: true }).selectOption("dark");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await page.locator(".cms").getAttribute("data-cms-theme"), "dark");
   await page.screenshot({ path: join(artifacts, "gallery-desktop-dark.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(artifacts, "gallery-mobile-dark.png"), fullPage: true });
   await check(() => document.documentElement.scrollWidth <= innerWidth, "mobile gallery has no horizontal overflow");
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await check(() => document.documentElement.scrollWidth <= innerWidth, "320px Account tray has no horizontal overflow");
+  await page.screenshot({ path: join(artifacts, "account-320-dark.png"), fullPage: true });
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
 
   await page.getByRole("button", { name: "Add clip", exact: true }).click();
   await page.locator("#clip-file").setInputFiles({ name: "not-a-video.txt", mimeType: "text/plain", buffer: Buffer.from("fixture") });
