@@ -180,7 +180,8 @@ No migrations, grants, production writes, deployment or real uploads are exercis
   by one same-session retry, with exactly one source POST/part transfer.
 - Desktop light/dark, mobile gallery/upload and expired-session sign-in
   screenshots were visually reviewed; narrow-screen upload wrapping was fixed.
-- The shared CMS release is pinned at 1.1.0; no public UI, worker,
+- The shared CMS release is pinned at 1.2.0. Its footer opens Dexter Young's
+  portfolio in a new tab to preserve in-progress edits and uploads. No public UI, worker,
   storage lifecycle or database schema changes were made.
 - `npm run build -- --webpack` passed using the dummy configuration above.
   Webpack avoids this worktree's external `node_modules` symlink restriction.

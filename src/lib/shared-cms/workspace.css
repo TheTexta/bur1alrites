@@ -38,6 +38,99 @@
 }
 .cms-workspace {
   min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.cms .cms-footer {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  margin-top: auto;
+  color: var(--cms-ink);
+  background: var(--cms-canvas);
+}
+.cms .cms-footer a {
+  display: grid;
+  align-items: center;
+  min-height: 2rem;
+  padding-inline: 0.5rem;
+  font: 600 0.6875rem/1 var(--cms-text);
+  text-transform: uppercase;
+  text-decoration: none;
+  color: inherit;
+  outline-offset: -2px;
+}
+.cms .cms-footer a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.cms .cms-footer-ticks {
+  container-type: inline-size;
+  position: absolute;
+  inset: auto var(--cms-gutter) 0;
+  height: 1.5rem;
+  border-inline: 1px solid currentColor;
+  pointer-events: none;
+  transform-origin: bottom;
+}
+.cms .cms-footer-ticks::before,
+.cms .cms-footer-ticks::after,
+.cms .cms-footer-ticks span {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  margin-inline: auto;
+  border-inline: 1px solid currentColor;
+  height: 2rem;
+}
+.cms .cms-footer-ticks::before {
+  width: min(40rem, 100% - 4rem);
+  height: 1.5rem;
+}
+.cms .cms-footer-ticks::after {
+  width: 1px;
+  height: 0.375rem;
+  border: none;
+  background: currentColor;
+}
+.cms .cms-footer-ticks span {
+  display: none;
+}
+@container (width >= 42.5rem) {
+  .cms .cms-footer-ticks span:first-child {
+    display: block;
+    width: 42rem;
+  }
+}
+@container (width >= 50.5rem) {
+  .cms .cms-footer-ticks span:nth-child(2) {
+    display: block;
+    width: 50rem;
+    height: 3rem;
+  }
+}
+@container (width >= 57.5625rem) {
+  .cms .cms-footer-ticks span:last-child {
+    display: block;
+    width: 57.0625rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .cms .cms-footer-ticks {
+      animation: cms-footer-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+  }
+}
+@keyframes cms-footer-reveal {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
 }
 .cms :where(*, *::before, *::after) {
   box-sizing: border-box;

@@ -46,6 +46,21 @@ export function ThemeSelect() {
 
 type Content = { children?: ReactNode };
 
+export function WorkspaceFooter() {
+  return (
+    <footer className="cms-footer">
+      <div className="cms-footer-ticks" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <a href="https://dextery.dev/" target="_blank" rel="noopener noreferrer">
+        © Dexter Young
+      </a>
+    </footer>
+  );
+}
+
 export function Workspace({
   title,
   navigation,
@@ -111,6 +126,7 @@ export function Workspace({
         )}
       </header>
       {children}
+      {children !== undefined && <WorkspaceFooter />}
     </div>
   );
 }

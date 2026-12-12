@@ -34,6 +34,7 @@ npm run dev
 Open `http://localhost:3000`; admin sign-in is at `/admin`.
 The shared admin masthead exposes View site, Appearance and Sign out under
 **Account**; gallery/upload navigation remains directly available.
+The admin footer links to Dexter Young's portfolio in a new tab.
 For an existing installation, confirm its migrations rather than reapplying them.
 
 ## Architecture
