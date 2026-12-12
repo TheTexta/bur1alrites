@@ -39,7 +39,8 @@ For an existing installation, confirm its migrations rather than reapplying them
 - `src/app/` contains the App Router UI, HTML/Three.js rendering and admin API.
 - `src/lib/` owns gallery access, media URLs, HLS and the shared preview lifecycle.
 - `supabase/migrations/` defines gallery schema, reservations and access policies.
-  Server APIs check the site-specific admin claim before service-role writes.
+  Server APIs default to the site-specific admin claim before service-role writes;
+  optional server-only shadow/shared membership rollout is documented below.
 - `media-worker/` processes archival masters separately from the web application.
 - `cloudflare-assets/` retains the shared delivery Worker's historical source.
   Publishing belongs to `TheTexta/dextery-infrastructure`, not this checkout.

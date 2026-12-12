@@ -18,8 +18,33 @@ npm run admin:access -- <email> revoke
 These commands change Auth metadata; they are not diagnostic checks.
 The helper searches the first 1,000 Auth users. It preserves other app metadata
 and sets `app_metadata.bur1alrites_admin` to `true` or `false`.
-Admin APIs validate the Supabase user and this site-specific claim; mutation
-routes also check request origins.
+By default, admin APIs validate the Supabase user and this site-specific claim;
+mutation routes also check request origins. The authenticated client verifies the
+bearer JWT with `auth.getUser(token)`, not client-supplied user metadata.
+
+### Optional shared membership rollout
+
+The **server-only** `CMS_ACCESS_MODE` setting is opt-in:
+
+| Setting | Access decision |
+| --- | --- |
+| Unset or `legacy` | Existing `app_metadata.bur1alrites_admin === true` claim only; no membership RPC. |
+| `shadow` | The legacy decision remains authoritative. Compare it with shared membership; log only `mismatch` or `unavailable` and the constant project name, never user identifiers or credentials. |
+| `shared` | Require an exact boolean `true` from `cms_has_access({p_project: 'bur1alrites'})`. Missing RPC, errors, malformed results or exceptions deny access; no legacy fallback. |
+| Any other value | Deny access (configuration error). |
+
+Membership uses a request-scoped Supabase client with the public anon key and
+**the verified user's JWT**, never the service-role key. All guarded admin entry
+points (`me`, gallery listing, metadata/visibility, reordering, and every multipart
+operation) use the same guard. Service-role gallery writes still run only after
+authorization. Shared identity does not grant access to another project's CMS.
+
+This app change neither creates shared membership SQL nor grants anyone access.
+Keep the mode unset until the separately owned shared RPC/membership is deployed,
+tested for this project, and its rollout is explicitly approved. Start with
+`shadow` and reconcile differences before enabling `shared`. Returning to unset
+or `legacy` restores the existing claim-based decision without removing claims,
+memberships, media or upload sessions.
 
 Application server requests use the service role only after authorization.
 The `create_gallery_item` and `move_gallery_item` SECURITY DEFINER RPCs must not
@@ -58,6 +83,102 @@ Completed abandoned incoming objects are cleaned after 48 hours by the
 [media worker](media-processing.md). R2's automatic multipart expiry handles
 incomplete abandoned transfers. Incoming objects must remain excluded from
 public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
+
+## Workspace workflows
+
+- `/admin` and `/admin/dashboard` use the supplied shared CMS workspace, Red Hat
+  Text/Display fonts, monochrome square controls, and System/Light/Dark appearance.
+  Appearance is a local preference (`dextery.cms.theme.v1`); no credentials or
+  upload sessions are stored by the workspace. CMS styles are scoped to `.cms`;
+  public gallery styling remains unchanged.
+- Gallery status filters separate published, archived, processing and failed
+  clips. The status badge shows **saved** visibility, not an unsaved selection.
+  Metadata and visibility are saved per clip, with explicit unsaved/discard states.
+  Save failures retain the edits. Refresh/reordering are blocked while edits or
+  another operation are in progress.
+- In **All clips**, drag the Move handle onto another clip to move to that
+  position. Up/Down buttons work with keyboard or touch; Alt + Arrow Up/Down on
+  the handle also works, and keyboard focus returns to that handle. Order saves
+  immediately through the existing guarded adjacent-move API. A long drop is a
+  sequence, **not an atomic reorder**: after an uncertain response it stops,
+  reloads current state, and asks you to refresh/confirm before trying again.
+  Failed non-idempotent order moves are never automatically retried.
+- Playback previews fetch generated HLS only after Play. They have sound and
+  controls, an explicit Stop action, and a retry for playback errors. They stop
+  when leaving the Gallery view. Inspect generated poster opens the existing
+  worker-generated poster. There is only one generated poster per clip, so no
+  unsupported frame chooser, poster replacement or reprocessing action is shown.
+- **Archiving is not privacy or deletion.** It hides the clip from the gallery,
+  but existing direct links at `/?video=<slug>` and delivery objects remain public.
+  The archived card explicitly exposes and explains this direct link. The
+  archival master is never changed by metadata, order or visibility edits.
+- Add clip validates MOV/MP4, nonempty size and the 5 GiB limit before allocating
+  an upload. It reads local dimensions/duration, offers a local source preview,
+  and explains source retention and automatic publication after processing.
+  Every metadata field is required; choose a unique stable direct-link slug.
+- Transfer feedback distinguishes preparation, byte transfer, confirmation and
+  server processing. Busy transfers block view navigation/sign-out. An uncertain
+  confirmation retains its signed session in memory, locks its source/details,
+  and offers **Retry confirmation**, never a new source upload. Changing between
+  Gallery and Add clip on this same page retains that retry state. Leaving,
+  reloading, signing out or session expiry does **not** add recovery/resume.
+  Browser unload warnings cover unsaved edits, selected sources and active work.
+- Processing/failed clips cannot be published or archived by the editor. Refresh
+  to inspect worker progress; failures explain keeping the master and contacting
+  the operator rather than uploading a duplicate slug.
+
+## Offline verification
+
+`npm test`, `npm run lint`, `npx next typegen` and `npx tsc --noEmit` run locally.
+The tests cover legacy/shadow/shared authorization, caller-JWT membership, shared
+fail-closed behavior, sequential order movement/interruption and source validation,
+alongside the existing guarded multipart/master lifecycle suite.
+
+The fixture browser acceptance test needs Playwright's locally installed Chromium
+and FFmpeg. Start a server with **dummy configuration only**, in a checkout
+without real `.env.local` settings. Webpack avoids Turbopack's external
+`node_modules` symlink restriction in temporary worktrees:
+
+```bash
+NEXT_TELEMETRY_DISABLED=1 \
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:43199 \
+NEXT_PUBLIC_SUPABASE_ANON_KEY=offline-public-key \
+NEXT_PUBLIC_SITE_URL=http://127.0.0.1:4313 \
+NEXT_PUBLIC_CLOUDFLARE_R2_PUBLIC_URL=https://cms-media.invalid/bur1alrites \
+NEXT_PUBLIC_CLOUDFLARE_R2_MEDIA_URL=https://cms-media.invalid/bur1alrites \
+npm run dev -- --webpack --hostname 127.0.0.1 --port 4313
+```
+
+In another terminal run `npm run test:cms`. The script refuses non-loopback targets,
+mocks every admin/media operation and blocks other outbound browser requests.
+It creates synthetic video/poster/HLS fixtures and screenshots in a temporary
+directory (`CMS_BROWSER_ARTIFACTS` can choose the output directory). Coverage:
+load/save/order errors, drag and keyboard order/focus, saved visibility and archive
+links, actual fixture HLS playback, local upload preparation, uncertain finalization
+and same-session retry without another POST/part transfer, navigation retention,
+theme persistence, mobile overflow, sign-in and browser runtime errors.
+
+This is not live Supabase/R2/CORS/worker or production-membership acceptance.
+No migrations, grants, production writes, deployment or real uploads are exercised.
+
+### Local acceptance — 2026-12-12
+
+- `npm test`: 249 tests passed across 27 files.
+- `npm run lint`, `npx next typegen`, `npx tsc --noEmit`, and
+  `git diff --check`: passed.
+- `npm run test:cms`: fixture-only Chromium acceptance passed at desktop
+  1440 × 1000 and mobile 390 × 844, including actual generated-fixture HLS
+  playback and a failed-confirmation sequence of three PUT attempts followed
+  by one same-session retry, with exactly one source POST/part transfer.
+- Desktop light/dark, mobile gallery/upload and expired-session sign-in
+  screenshots were visually reviewed; narrow-screen upload wrapping was fixed.
+- The shared CMS release files were consumed unchanged; no public UI, worker,
+  storage lifecycle or database schema changes were made.
+- A production build/live backend acceptance was not run. Turbopack cannot follow
+  this worktree's external `node_modules` symlink; local browser verification
+  used the documented Webpack development server instead.
+
+## Separate bulk ingest
 
 The CLI [`upload-portfolio-images.mjs`](../scripts/upload-portfolio-images.mjs)
 is a separate bulk-ingest tool, not the retry-safe admin workflow. Its

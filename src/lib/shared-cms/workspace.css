@@ -1,0 +1,253 @@
+@font-face {
+  font-family: "CMS Text";
+  src: url("./fonts/RedHatText.ttf") format("truetype");
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "CMS Display";
+  src: url("./fonts/RedHatDisplay.ttf") format("truetype");
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+.cms {
+  color-scheme: light dark;
+  --cms-canvas: light-dark(#fff, #000);
+  --cms-surface: light-dark(#e9e9e9, #262626);
+  --cms-ink: light-dark(#000, #ebebeb);
+  --cms-muted: light-dark(#585858, #bababa);
+  --cms-danger: light-dark(#a91313, #ff9696);
+  --cms-rule: color-mix(in srgb, var(--cms-ink) 28%, var(--cms-canvas));
+  --cms-text: var(--font-red-hat-text, "CMS Text"), system-ui, sans-serif;
+  --cms-display: var(--font-red-hat-display, "CMS Display"), var(--cms-text);
+  --cms-gutter: clamp(1rem, 4vw, 4rem);
+  --cms-ease: 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  color: var(--cms-ink);
+  background: var(--cms-canvas);
+  font: 400 1rem/1.5 var(--cms-text);
+  accent-color: var(--cms-ink);
+  overflow-wrap: anywhere;
+}
+.cms[data-cms-theme="light"] {
+  color-scheme: light;
+}
+.cms[data-cms-theme="dark"] {
+  color-scheme: dark;
+}
+.cms-workspace {
+  min-height: 100dvh;
+}
+.cms :where(*, *::before, *::after) {
+  box-sizing: border-box;
+}
+.cms :focus-visible {
+  outline: 2px solid var(--cms-ink);
+  outline-offset: 3px;
+}
+.cms ::selection {
+  color: var(--cms-canvas);
+  background: var(--cms-ink);
+}
+.cms .cms-masthead,
+.cms .cms-body {
+  width: min(100%, 96rem);
+  padding-inline: var(--cms-gutter);
+  margin-inline: auto;
+}
+.cms .cms-masthead {
+  padding-block-start: 1rem;
+}
+.cms .cms-body {
+  padding-block: clamp(1.5rem, 4vw, 4rem);
+}
+.cms .cms-row,
+.cms .cms-actions,
+.cms .cms-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+}
+.cms :is(.cms-row, .cms-actions, .cms-nav) > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.cms .cms-row {
+  justify-content: space-between;
+}
+.cms .cms-brand {
+  font: 650 clamp(1.25rem, 2.6vw, 2rem)/1.15 var(--cms-display);
+  letter-spacing: -0.035em;
+}
+.cms .cms-title {
+  margin: 0;
+  font: 550 clamp(1.75rem, 4.5vw, 3.75rem)/1.08 var(--cms-display);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.cms .cms-nav {
+  margin-block-start: 1rem;
+  border-block: 1px solid var(--cms-ink);
+  gap: 0 1.5rem;
+}
+.cms .cms-masthead :is(a, button, select) {
+  min-height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 0;
+  font: 600 0.875rem/1.25 var(--cms-text);
+  text-decoration: none;
+  cursor: pointer;
+}
+.cms .cms-masthead select {
+  display: inline-block;
+}
+.cms .cms-masthead :is(button, a):hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+.cms
+  .cms-masthead
+  :is([aria-current="page"], [aria-selected="true"], [aria-pressed="true"]) {
+  box-shadow: inset 0 -3px var(--cms-ink);
+}
+.cms .cms-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: 0.625rem 1rem;
+  border: 1px solid var(--cms-ink);
+  border-radius: 0;
+  background: var(--cms-canvas);
+  color: var(--cms-ink);
+  font: 650 0.75rem/1.3 var(--cms-text);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    color var(--cms-ease),
+    background-color var(--cms-ease);
+}
+.cms .cms-action[data-tone="primary"] {
+  background: var(--cms-ink);
+  color: var(--cms-canvas);
+}
+.cms .cms-action[data-tone="quiet"] {
+  border-color: transparent;
+}
+.cms .cms-action[data-tone="danger"] {
+  border-color: var(--cms-danger);
+  color: var(--cms-danger);
+}
+.cms .cms-action:hover:not(:disabled) {
+  background: var(--cms-surface);
+  color: var(--cms-ink);
+}
+.cms .cms-action[data-tone="danger"]:hover:not(:disabled) {
+  background: var(--cms-danger);
+  color: var(--cms-canvas);
+}
+.cms :is(.cms-action, .cms-masthead button):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.cms .cms-field {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+  font-weight: 550;
+}
+.cms
+  .cms-field
+  :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  color: var(--cms-ink);
+  background: var(--cms-canvas);
+  border: 1px solid var(--cms-ink);
+  border-radius: 0;
+  font: 400 1rem/1.5 var(--cms-text);
+}
+.cms .cms-note {
+  color: var(--cms-muted);
+  font: 400 0.875rem/1.5 var(--cms-text);
+  max-width: 72ch;
+}
+.cms .cms-notice {
+  border-block: 1px solid currentColor;
+  padding-block: 0.875rem;
+}
+.cms .cms-notice[role="alert"] {
+  color: var(--cms-danger);
+}
+.cms .cms-entry {
+  display: grid;
+  gap: 0.625rem;
+  border-bottom: 1px solid var(--cms-rule);
+  padding-block: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.cms .cms-progress {
+  display: block;
+  width: 100%;
+  height: 0.5rem;
+  border: 0;
+  border-radius: 0;
+  accent-color: var(--cms-ink);
+}
+.cms .cms-review {
+  position: fixed;
+  inset: 0;
+  width: min(32rem, 100% - 2rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 2rem);
+  background: var(--cms-canvas);
+  color: var(--cms-ink);
+  border: 1px solid currentColor;
+  border-radius: 0;
+}
+.cms .cms-review .cms-title {
+  font-size: 1.75rem;
+}
+.cms .cms-review > * + * {
+  margin-top: 1.5rem;
+}
+.cms .cms-review::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.cms .cms-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
+  gap: 1rem;
+}
+.cms .cms-grid img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.cms .cms-drop {
+  border: 1px dashed var(--cms-muted);
+  padding: 1.5rem;
+}
+.cms .cms-drop[data-active="true"] {
+  background: var(--cms-surface);
+  border-color: var(--cms-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cms .cms-action {
+    transition: none;
+  }
+}

@@ -6,6 +6,7 @@ import { type FormEvent, useEffect, useState } from "react";
 
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { requestAdminJson } from "./dashboard/admin-api";
+import { Action, Field, Notice } from "@/lib/shared-cms/react";
 
 export function LoginForm({ destination, initialMessage }: { destination: string; initialMessage: string }) {
   const router = useRouter();
@@ -47,9 +48,8 @@ export function LoginForm({ destination, initialMessage }: { destination: string
   }
 
   return (
-    <form onSubmit={submit} className="mt-8 flex flex-col gap-5">
-      <label htmlFor="admin-email" className="flex flex-col gap-2 text-xs uppercase tracking-[0.12em]">
-        Email
+    <form onSubmit={submit} className="cms-stack">
+      <Field label="Email">
         <input
           id="admin-email"
           autoComplete="username"
@@ -57,33 +57,29 @@ export function LoginForm({ destination, initialMessage }: { destination: string
           type="email"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className="min-h-12 border border-black bg-transparent px-3 py-3 text-base normal-case focus-visible:outline-2 focus-visible:outline-offset-1"
+          disabled={pending}
         />
-      </label>
-      <label htmlFor="admin-password" className="flex flex-col gap-2 text-xs uppercase tracking-[0.12em]">
-        Password
+      </Field>
+      <Field label="Password">
         <input
           id="admin-password"
-          autoFocus
           autoComplete="current-password"
           required
           type="password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="min-h-12 border border-black bg-transparent px-3 py-3 text-base normal-case outline-none transition-colors focus:bg-white focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2"
+          disabled={pending}
         />
-      </label>
-      <p aria-live="polite" className={`min-h-5 text-sm ${message ? "text-red-700" : ""}`}>
-        {message}
-      </p>
-      <button
+      </Field>
+      {message ? <Notice error>{message}</Notice> : null}
+      <Action
         type="submit"
+        tone="primary"
         disabled={pending}
-        className="flex min-h-12 items-center justify-between border border-black bg-black px-4 py-3 text-left text-sm text-white transition-colors hover:bg-transparent hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-50"
       >
         {pending ? "Checking..." : "Continue"}
         <ArrowRight aria-hidden="true" size={18} />
-      </button>
+      </Action>
     </form>
   );
 }

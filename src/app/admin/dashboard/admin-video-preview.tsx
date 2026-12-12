@@ -13,40 +13,62 @@ import {
   buildImagePublicUrl,
 } from "@/lib/media/config";
 import type { AdminGalleryItem } from "@/lib/gallery";
+import { Action } from "@/lib/shared-cms/react";
 
 export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controllerRef = useRef<HlsStreamController | null>(null);
+  const generation = useRef({ value: 0 });
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(false);
   const [error, setError] = useState("");
   const playable = item.status === "published" || item.status === "archived";
 
   useEffect(() => {
-    return () => controllerRef.current?.destroy();
+    const video = videoRef.current;
+    const requests = generation.current;
+    return () => {
+      requests.value++;
+      controllerRef.current?.destroy();
+      video?.pause();
+    };
   }, []);
 
   async function startPreview() {
     const video = videoRef.current;
     if (!video || loading) return;
+    const requestId = ++generation.current.value;
 
     setLoading(true);
     setError("");
     try {
-      controllerRef.current = await attachHlsStream(
+      controllerRef.current?.destroy();
+      const controller = await attachHlsStream(
         video,
         buildMediaPublicUrl(buildPortfolioStreamManifestPath(item.slug)),
-        { startLevel: 0, onFatalError: () => setError("Preview is unavailable.") },
+        { startLevel: 0, onFatalError: () => {
+          if (requestId !== generation.current.value) return;
+          generation.current.value++;
+          video.pause();
+          controllerRef.current?.destroy();
+          controllerRef.current = null;
+          setError("Playback could not load. Retry the preview; the source master is unchanged.");
+          setActive(false);
+          setLoading(false);
+        } },
       );
+      if (requestId !== generation.current.value) { controller.destroy(); return; }
+      controllerRef.current = controller;
       setActive(true);
       await video.play();
     } catch {
+      if (requestId !== generation.current.value) return;
       controllerRef.current?.destroy();
       controllerRef.current = null;
       setActive(false);
-      setError("Preview is unavailable.");
+      setError("Playback could not load. Retry the preview; the source master is unchanged.");
     } finally {
-      setLoading(false);
+      if (requestId === generation.current.value) setLoading(false);
     }
   }
 
@@ -55,7 +77,7 @@ export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
       <div
         role="img"
         aria-label={`${item.title} preview unavailable while ${item.status}`}
-        className="mt-4 flex aspect-16/10 w-full items-center justify-center border border-black bg-black px-4 text-center text-white"
+        className="clip-preview clip-preview-empty"
       >
         <div>
           {item.status === "processing" ? (
@@ -63,7 +85,7 @@ export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
           ) : (
             <Film aria-hidden="true" className="mx-auto" size={22} />
           )}
-          <p className="mt-2 text-xs uppercase tracking-widest">
+          <p>
             {item.status === "processing" ? "Preview processing" : "Preview unavailable"}
           </p>
         </div>
@@ -72,11 +94,10 @@ export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
   }
 
   return (
-    <div className="relative mt-4 aspect-16/10 w-full overflow-hidden border border-black bg-black">
+    <div className="cms-stack">
+    <div className="clip-preview">
       <video
         ref={videoRef}
-        muted
-        loop
         playsInline
         preload="none"
         controls={active}
@@ -85,7 +106,6 @@ export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
           { width: 960, quality: 75 },
         )}
         aria-label={`${item.title} video preview`}
-        className="size-full object-contain"
       />
       {!active ? (
         <button
@@ -94,18 +114,24 @@ export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
           title="Play preview"
           disabled={loading}
           onClick={() => void startPreview()}
-          className="absolute inset-0 grid place-items-center bg-black/10 text-white transition-colors hover:bg-black/35 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-white disabled:cursor-wait"
+          className="clip-play"
         >
-          <span className="grid size-11 place-items-center border border-white bg-black/60">
+          <span>
             {loading ? <LoaderCircle aria-hidden="true" className="animate-spin" size={20} /> : <Play aria-hidden="true" size={20} fill="currentColor" />}
           </span>
         </button>
       ) : null}
       {error ? (
-        <p role="alert" className="absolute inset-x-0 bottom-0 bg-black px-3 py-2 text-xs text-white">
+        <p role="alert" className="clip-preview-error">
           {error}
         </p>
       ) : null}
+    </div>
+    <div className="cms-actions">
+      <a className="clip-link" href={buildImagePublicUrl(buildPortfolioVideoPosterPath(item.slug), { width: 960, quality: 90 })} target="_blank" rel="noopener noreferrer">Inspect generated poster</a>
+      {error ? <Action disabled={loading} onClick={() => void startPreview()}>Retry playback</Action> : null}
+      {active ? <Action onClick={() => { generation.current.value++; videoRef.current?.pause(); controllerRef.current?.destroy(); controllerRef.current = null; setActive(false); setLoading(false); }}>Stop preview</Action> : null}
+    </div>
     </div>
   );
 }
