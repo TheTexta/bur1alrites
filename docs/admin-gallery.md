@@ -93,7 +93,8 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
   public gallery styling remains unchanged.
   The Infrastructure Figma reference (`QccgILPVCw0Uofge2n2i3e`, nodes `117:645`,
   `133:1005`, `133:1129`, `117:708`) supplies the ruled 32/60px masthead,
-  centred navigation, 48/20px body gutters and thin-ruled `cms-heading` titles.
+  centred navigation and 48/20px body gutters. The active tab labels Gallery
+  and Add clip; their headings remain available to screen readers.
   Open **Account** for View site, Appearance and the existing guarded Sign out
   action. The host sign-out wrapper uses `clip-account`; `cms-account` belongs
   only to the shared disclosure tray. Refresh gallery and Sign out use `cms-link`

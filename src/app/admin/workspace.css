@@ -3,7 +3,7 @@
 .cms .cms-login > * + * { margin-top: 1.5rem; }
 .cms .clip-account { display: grid; }
 .cms .cms-error { color: var(--cms-danger); font-size: .875rem; }
-.cms .cms-section-header { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
+.cms .cms-section-header { padding-top: 1rem; margin-bottom: 1.5rem; }
 .cms .cms-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1.25rem; }
 .cms .cms-toolbar [aria-pressed="true"] { background: var(--cms-ink); color: var(--cms-canvas); }
 .cms .clip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(25rem, 100%), 1fr)); gap: 2rem; }

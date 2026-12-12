@@ -193,7 +193,7 @@ export function GalleryEditor() {
       <main className="cms-body">
         <section hidden={view !== "gallery"} aria-labelledby="gallery-heading">
           <div className="cms-section-header">
-            <h1 id="gallery-heading" className="cms-heading">Gallery</h1>
+            <h1 id="gallery-heading" className="sr-only">Gallery</h1>
             <p className="cms-note">Edit clip details and control what appears in the public gallery. Changes go live when saved.</p>
           </div>
           <div className="cms-toolbar" role="group" aria-label="Filter clips by status">

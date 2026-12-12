@@ -204,7 +204,7 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
   return (
     <section aria-labelledby="upload-heading">
       <div className="cms-section-header">
-        <h1 id="upload-heading" className="cms-heading">Add clip</h1>
+        <h1 id="upload-heading" className="sr-only">Add clip</h1>
         <p className="cms-note">Upload an archival MOV or MP4 source, up to 5 GiB. The master is retained separately from generated HLS playback and its poster.</p>
       </div>
       <Notice>Keep this page open until the source is confirmed. Uploads cannot resume after reload, closing the tab or signing out. Confirmation retries work only in this page. Processing continues on the server after confirmation and publishes the clip automatically.</Notice>
