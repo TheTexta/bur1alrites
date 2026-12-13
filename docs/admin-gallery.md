@@ -94,7 +94,7 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
   The Infrastructure Figma reference (`QccgILPVCw0Uofge2n2i3e`, nodes `117:645`,
   `133:1005`, `133:1129`, `117:708`) supplies the ruled 32/60px masthead,
   centred navigation and 48/20px body gutters. The active tab labels Gallery
-  and Add clip; their headings remain available to screen readers.
+  and Add clip; Media extends the same workspace without changing its visual system.
   Open **Account** for View site, Appearance and the existing guarded Sign out
   action. The host sign-out wrapper uses `clip-account`; `cms-account` belongs
   only to the shared disclosure tray. Refresh gallery and Sign out use `cms-link`
@@ -134,6 +134,67 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
 - Processing/failed clips cannot be published or archived by the editor. Refresh
   to inspect worker progress; failures explain keeping the master and contacting
   the operator rather than uploading a duplicate slug.
+
+## Media inventory and permanent removal (local preparation)
+
+The **Media** section inspects the configured R2 source prefix and the complete
+gallery, not bundled files, external embeds or legacy Supabase buckets. Registered
+clips show saved status, dimensions, original/poster/manifest links when found,
+and file keys, bytes, modification timestamps and ETags. Sources are inspected
+with HEAD; content type is explicitly unavailable for derived files supplied by
+LIST only. No private incoming delivery URLs are exposed.
+
+Every registered clip is **in use**, including archived direct-link clips and
+processing/failed reservations. All its masters and derivatives are protected.
+Missing media is not permission to remove its row. Unregistered final masters,
+posters and stream trees are also protected: the legacy worker can process an
+unregistered final master without a job lease. Removing an apparent orphan or
+its derivatives safely requires separate operator reconciliation and worker
+fencing; this release does not pretend absence from the gallery proves non-use.
+
+The only supported removable object is an expired editor-owned **incoming
+original** older than 48 hours (signed upload sessions last 24 hours), with matching
+UUID/key, upload metadata, destination, content type, ETag, size and timestamp.
+There must be no registered destination or session and no corresponding final
+master, poster or stream objects. Counted pagination and an exact identity lookup
+fail closed if any reference read is incomplete. Processing jobs have a foreign
+key to gallery rows; protecting all rows also protects pending/leased jobs.
+No derivative exists in this eligible case. Finalized originals and derivatives
+cannot currently be removed from this UI.
+
+Removal is **off by default** (`CMS_MEDIA_DELETE_ENABLED=false`). Inspection
+requires existing service-role gallery-read and R2 list/head permissions but
+does not change schema, storage, reservations or jobs. Before separately enabling
+removal on a target, obtain approval and verify its R2 conditional DELETE
+(`If-Match`) behavior, including stale-ETag rejection, using approved disposable
+test objects. This has not been tested against live R2 here. Do not enable if the
+provider cannot enforce the condition.
+
+When enabled, the editor requires an explicit typed `DELETE <filename>`
+confirmation. The server binds a ten-minute signed review to the bucket,
+identity, destination and file fingerprint, rereads inventory/references and
+uses a conditional deletion followed by HEAD absence verification. It never
+deletes a gallery row or arbitrary client-supplied path. Removal and origin checks
+run behind the existing site-specific guard; no cross-project access is added.
+An uncertain result is never automatically retried (including by the S3 SDK,
+whose deletion client has `maxAttempts: 1`): refresh/reconcile first.
+This is permanent storage removal, not revocation of already cached public URLs.
+
+Section navigation preserves unsaved gallery edits and the in-memory source/
+confirmation retry. Removal is locked while edits, a selected source, upload
+retry or active work remain. If upload completion occurs while gallery edits
+remain, automatic gallery replacement is skipped: save/discard edits and refresh
+to see the new clip. Active inventory/removal operations also lock navigation
+and sign-out; the existing unload warning remains.
+
+Local acceptance for this addition: `npm run check`, `npm test` (304 tests),
+`npm run test:e2e` (fixture-only Chromium), and `git diff --check`. Browser coverage
+includes media read failure/recovery, archived/public link inspection, protected
+registered/processing/failed/orphan groups, cancel and exact confirmation,
+successful synthetic removal, uncertain-outcome retry blocking, preserved edits/
+upload retry, and 320px overflow. Media desktop/mobile screenshots were reviewed
+against the incumbent monochrome CMS. No build (disk constraint), live requests,
+production enablement, deployment, real uploads or real deletion were performed.
 
 ## Offline verification
 

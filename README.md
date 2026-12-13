@@ -35,6 +35,10 @@ Open `http://localhost:3000`; admin sign-in is at `/admin`.
 The shared admin masthead exposes View site, Appearance and Sign out under
 **Account**; gallery/upload navigation remains directly available.
 The admin footer links to Dexter Young's portfolio in a new tab.
+The **Media** section inspects editor-managed R2 originals and derivatives.
+Registered clips (including archived direct-link clips) remain protected;
+only verified expired, unregistered incoming uploads have a supported removal
+path, disabled by default. See [Media safeguards](docs/admin-gallery.md#media-inventory-and-permanent-removal-local-preparation).
 For an existing installation, confirm its migrations rather than reapplying them.
 
 ## Architecture

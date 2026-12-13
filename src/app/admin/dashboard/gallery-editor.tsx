@@ -10,10 +10,11 @@ import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
 import { AdminHeader } from "./admin-header";
 import { GalleryItemEditor, type EditableField } from "./gallery-item-editor";
 import { moveToPosition } from "./gallery-workflow";
+import { MediaPanel } from "./media-panel";
 import { UploadForm } from "./upload-form";
 
 type Feedback = { kind: "saving" | "success" | "error"; message: string };
-type View = "gallery" | "upload";
+type View = "gallery" | "upload" | "media";
 type Filter = "all" | GalleryStatus;
 const editableFields = ["title", "client", "type", "year"] as const;
 const filters: Filter[] = ["all", "published", "archived", "processing", "failed"];
@@ -36,6 +37,7 @@ export function GalleryEditor() {
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [announcement, setAnnouncement] = useState("");
   const [uploadGuard, setUploadGuard] = useState({ busy: false, hasWork: false });
+  const [mediaBusy, setMediaBusy] = useState(false);
   const operation = useRef(false);
   const focusAfterMove = useRef("");
   const galleryRequest = useRef({ generation: 0 });
@@ -44,7 +46,8 @@ export function GalleryEditor() {
   const statusOf = (item: AdminGalleryItem) => savedBySlug.get(item.slug)?.status ?? item.status;
   const hasUnsavedChanges = items.some(item => isDirty(item, savedBySlug.get(item.slug)));
   const saving = Object.values(feedback).some(value => value.kind === "saving");
-  const busy = saving || Boolean(movingSlug) || uploadGuard.busy || loading;
+  const editorBusy = saving || Boolean(movingSlug) || uploadGuard.busy || loading;
+  const busy = editorBusy || mediaBusy;
   const reorderDisabled = hasUnsavedChanges || busy || loading || Boolean(loadError) || filter !== "all";
 
   const loadGallery = useCallback(async () => {
@@ -90,12 +93,7 @@ export function GalleryEditor() {
 
   function changeView(nextView: View) {
     if (nextView === view || busy) return;
-    if (hasUnsavedChanges && !window.confirm("Discard unsaved gallery changes?")) return;
-    if (hasUnsavedChanges) {
-      setItems(savedItems);
-      setFeedback({});
-    }
-    // UploadForm stays mounted: a same-page finalization retry must not be lost.
+    // Keep edits and UploadForm mounted: section navigation must not discard work.
     setView(nextView);
   }
 
@@ -175,6 +173,10 @@ export function GalleryEditor() {
   }
 
   async function refreshAfterUpload() {
+    if (hasUnsavedChanges) {
+      setAnnouncement("Source confirmed. Your gallery edits are preserved. Save or discard them, then refresh to see the new clip.");
+      return;
+    }
     const { items: nextItems } = await requestAdminJson<{ items: AdminGalleryItem[] }>("/api/admin/gallery");
     setItems(nextItems);
     setSavedItems(nextItems);
@@ -188,6 +190,7 @@ export function GalleryEditor() {
       navigation={<>
         <button aria-current={view === "gallery" ? "page" : undefined} disabled={busy} onClick={() => changeView("gallery")}>Gallery</button>
         <button aria-current={view === "upload" ? "page" : undefined} disabled={busy} onClick={() => changeView("upload")}>Add clip{uploadGuard.hasWork ? " · In progress" : ""}</button>
+        <button aria-current={view === "media" ? "page" : undefined} disabled={busy} onClick={() => changeView("media")}>Media</button>
       </>}
     >
       <main className="cms-body">
@@ -247,6 +250,7 @@ export function GalleryEditor() {
         <div hidden={view !== "upload"}>
           <UploadForm visible={view === "upload"} onUploaded={refreshAfterUpload} onViewGallery={() => changeView("gallery")} onGuardChange={setUploadGuard} />
         </div>
+        <MediaPanel visible={view === "media"} removalBlocked={editorBusy || hasUnsavedChanges || uploadGuard.hasWork} onBusyChange={setMediaBusy} />
       </main>
     </Workspace>
   );

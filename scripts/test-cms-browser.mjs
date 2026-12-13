@@ -36,6 +36,40 @@ let prepared = 0;
 let confirmations = 0;
 let transferred = 0;
 let expired = false;
+let mediaFailure = true;
+let mediaDeleteFailure = false;
+let mediaDeletes = 0;
+const mediaFile = (key, size = 123) => ({ key, size, modified: "2026-12-09T00:00:00.000Z", etag: '"fixture"', contentType: "video/quicktime" });
+let unusedMedia = [{
+  id: "object:expired.mov", title: "incoming/expired.mov", slug: "expired",
+  status: "eligible", galleryStatus: null, dimensions: null,
+  reason: "Verified unused expired incoming original (older than 48 hours). No registered clip, final master, poster or stream exists.",
+  files: [mediaFile("portfolio-images/incoming/expired.mov")], deleteToken: "fixture-review",
+  originalUrl: null, posterUrl: null, streamUrl: null,
+}, {
+  id: "object:uncertain.mov", title: "incoming/uncertain.mov", slug: "uncertain",
+  status: "eligible", galleryStatus: null, dimensions: null,
+  reason: "Verified unused expired incoming original (older than 48 hours). No registered clip, final master, poster or stream exists.",
+  files: [mediaFile("portfolio-images/incoming/uncertain.mov")], deleteToken: "fixture-review-uncertain",
+  originalUrl: null, posterUrl: null, streamUrl: null,
+}];
+const mediaEntries = () => [
+  ...items.map(item => ({
+    id: `clip:${item.slug}`, slug: item.slug, title: item.title,
+    status: "registered", galleryStatus: item.status, dimensions: "320 × 180",
+    reason: item.status === "archived" ? "Registered and in use. Archived clips keep public direct links; archiving is not deletion." : "Registered and in use. Masters and derivatives are protected, including processing and failed clips.",
+    files: [mediaFile(`portfolio-images/${item.slug}.mp4`), mediaFile(`portfolio-images/posters/${item.slug}.jpg`)],
+    originalUrl: `https://cms-media.invalid/bur1alrites/portfolio-images/${item.slug}.mp4`,
+    posterUrl: `https://cms-media.invalid/bur1alrites/portfolio-images/posters/${item.slug}.jpg`,
+    streamUrl: null,
+  })),
+  ...unusedMedia,
+  {
+    id: "clip:orphan", slug: "orphan", title: "orphan", status: "blocked", galleryStatus: null, dimensions: null,
+    reason: "Not verified unused. Finalized sources may be scanned by the worker; ownership or references are uncertain.",
+    files: [mediaFile("portfolio-images/orphan.mov")], originalUrl: null, posterUrl: null, streamUrl: null,
+  },
+];
 const confirmationsTokens = [];
 const unexpected = [];
 const session = {
@@ -56,6 +90,18 @@ await context.route("**/*", async route => {
     assert.equal(request.headers().authorization, `Bearer ${session.access_token}`);
     if (expired) return json(route, { error: "Fixture session expired." }, 401);
     if (url.pathname === "/api/admin/me") return json(route, { ok: true });
+    if (url.pathname === "/api/admin/media") {
+      if (request.method() === "GET") return mediaFailure ? json(route, { error: "Fixture media inventory unavailable." }, 503) : json(route, { entries: mediaEntries(), deletionEnabled: true });
+      if (request.method() === "DELETE") {
+        mediaDeletes++;
+        if (mediaDeleteFailure) return json(route, { error: "Removal was refused or its outcome could not be verified. Refresh Media before trying again." }, 409);
+        const body = request.postDataJSON();
+        assert.equal(body.confirmation, "DELETE expired.mov");
+        assert.equal(body.token, "fixture-review");
+        unusedMedia = unusedMedia.filter(entry => entry.id !== body.id);
+        return json(route, { removed: true });
+      }
+    }
     if (url.pathname === "/api/admin/gallery" && request.method() === "GET") {
       if (galleryFailure) return json(route, { error: "Fixture gallery outage." }, 503);
       return json(route, { items });
@@ -159,6 +205,51 @@ try {
   await page.getByRole("button", { name: /^All clips ·/ }).click();
   console.log("PASS save errors retain edits; archived direct links remain explicit");
 
+  await clip("alpha").getByLabel("Title", { exact: true }).fill("Unsaved retained title");
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Fixture media inventory unavailable" }).waitFor();
+  mediaFailure = false;
+  await page.getByRole("button", { name: "Refresh Media", exact: true }).click();
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const unused = media.getByRole("article", { name: "Media: incoming/expired.mov", exact: true });
+  await unused.waitFor();
+  assert.equal(await unused.getByRole("button", { name: "Review permanent removal", exact: true }).isDisabled(), true);
+  assert.equal(await media.getByRole("article", { name: "Media: Beta", exact: true }).getByRole("link", { name: "Open public direct link" }).getAttribute("href"), "/?video=beta");
+  assert.equal(await media.getByRole("article", { name: "Media: Beta", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
+  assert.equal(await media.getByRole("article", { name: "Media: Processing clip", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
+  assert.equal(await media.getByRole("article", { name: "Media: Failed clip", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
+  assert.equal(await media.getByRole("article", { name: "Media: orphan", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
+  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  assert.equal(await clip("alpha").getByLabel("Title", { exact: true }).inputValue(), "Unsaved retained title");
+  await clip("alpha").getByRole("button", { name: "Discard edits", exact: true }).click();
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await unused.getByRole("button", { name: "Review permanent removal", exact: true }).click();
+  await unused.getByLabel("Deletion confirmation").fill("yes");
+  assert.equal(await unused.getByRole("button", { name: "Delete permanently", exact: true }).isDisabled(), true);
+  await unused.getByRole("button", { name: "Cancel removal", exact: true }).click();
+  assert.equal(mediaDeletes, 0);
+  await unused.getByRole("button", { name: "Review permanent removal", exact: true }).click();
+  await unused.getByLabel("Deletion confirmation").fill("DELETE expired.mov");
+  await unused.getByRole("button", { name: "Delete permanently", exact: true }).click();
+  await media.getByRole("status").filter({ hasText: "permanently removed" }).waitFor();
+  assert.equal(mediaDeletes, 1);
+  await page.getByRole("button", { name: "Refresh Media", exact: true }).click();
+  const uncertain = media.getByRole("article", { name: "Media: incoming/uncertain.mov", exact: true });
+  await uncertain.getByRole("button", { name: "Review permanent removal", exact: true }).click();
+  await uncertain.getByLabel("Deletion confirmation").fill("DELETE uncertain.mov");
+  mediaDeleteFailure = true;
+  await uncertain.getByRole("button", { name: "Delete permanently", exact: true }).click();
+  await media.getByRole("alert").filter({ hasText: "could not be verified" }).waitFor();
+  assert.equal(mediaDeletes, 2);
+  assert.equal(await uncertain.getByRole("button", { name: "Review permanent removal", exact: true }).isDisabled(), true);
+  await page.screenshot({ path: join(artifacts, "media-desktop-light.png"), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await check(() => document.documentElement.scrollWidth <= innerWidth, "320px media and navigation have no horizontal overflow");
+  await page.screenshot({ path: join(artifacts, "media-mobile-light.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  console.log("PASS Media preserves edits, protects references/jobs, requires exact confirmation and blocks uncertain retries");
+
   reorderFailure = true;
   await clip("gamma").getByRole("button", { name: "Move gamma down", exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "Some moves may have saved" }).waitFor();
@@ -202,6 +293,11 @@ try {
   assert.equal(transferred, 1);
   assert.equal(confirmations, 3);
   await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await clip("alpha").getByLabel("Title", { exact: true }).fill("Retained during upload retry");
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh Media", exact: true }).click();
+  await media.getByRole("status").filter({ hasText: "Removal is locked" }).waitFor();
+  assert.equal(await uncertain.getByRole("button", { name: "Review permanent removal", exact: true }).isDisabled(), true);
   await page.getByRole("button", { name: /Add clip · In progress/ }).click();
   await page.getByRole("button", { name: "Retry confirmation", exact: true }).waitFor();
   assert.equal(await page.locator("#clip-title").isDisabled(), true);
@@ -212,6 +308,9 @@ try {
   assert.equal(transferred, 1);
   assert.equal(confirmations, 4);
   assert.deepEqual(confirmationsTokens, Array(4).fill("same-page-fixture-session"));
+  await page.getByRole("button", { name: "Open gallery", exact: true }).click();
+  assert.equal(await clip("alpha").getByLabel("Title", { exact: true }).inputValue(), "Retained during upload retry");
+  await clip("alpha").getByRole("button", { name: "Discard edits", exact: true }).click();
   console.log("PASS same-page confirmation retry survives tab navigation, without another source upload");
 
   await page.reload();
