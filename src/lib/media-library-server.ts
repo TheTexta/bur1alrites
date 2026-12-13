@@ -106,8 +106,8 @@ export async function inspectMedia(): Promise<MediaInventory> {
     id: `clip:${row.slug}`, slug: row.slug, title: row.title, status: "registered",
     galleryStatus: row.status, dimensions: `${row.width} × ${row.height}`,
     reason: row.status === "archived"
-      ? "Registered and in use. Archived clips keep public direct links; archiving is not deletion."
-      : "Registered and in use. Masters and derivatives are protected, including processing and failed clips.",
+      ? "Archived clips keep public direct links."
+      : "In use by this clip.",
     files: [], originalUrl: null, posterUrl: null, streamUrl: null,
   });
   for (const object of objects) {
@@ -122,7 +122,7 @@ export async function inspectMedia(): Promise<MediaInventory> {
     if (!entry) {
       entry = {
         id, slug, title: slug ?? relative, status: "blocked", galleryStatus: null, dimensions: null,
-        reason: incoming ? "Checking expired incoming upload." : "Not verified unused. Finalized sources may be scanned by the worker; ownership or references are uncertain.",
+        reason: incoming ? "Checking upload…" : "This file may still be in use.",
         files: [], originalUrl: null, posterUrl: null, streamUrl: null,
       };
       groups.set(id, entry);
@@ -155,10 +155,10 @@ export async function inspectMedia(): Promise<MediaInventory> {
         ? await referenceExists(destinationSlug!, incoming[1]) : false;
       entry.status = stable && expired && owned && !registered && !related && !exactReference ? "eligible" : "blocked";
       entry.reason = entry.status === "eligible"
-        ? "Verified unused expired incoming original (older than 48 hours). No registered clip, final master, poster or stream exists."
-        : registered || exactReference ? "Registered upload or destination: protected, including active jobs and retry recovery."
-          : related ? "Final master or derivatives exist: ownership, processing or recovery is uncertain."
-            : "Protected: recent/active upload, missing ownership metadata, changed object or unverifiable expiry.";
+        ? "Unused upload over 48 hours old. No clip or playback files found."
+        : registered || exactReference ? "Linked to an existing clip or upload."
+          : related ? "Related files may still be in use."
+            : "Couldn’t verify upload ownership, version or expiry.";
     }
   }
   const entries = [...groups.values()];

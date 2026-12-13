@@ -296,7 +296,7 @@ try {
   await clip("alpha").getByLabel("Title", { exact: true }).fill("Retained during upload retry");
   await page.getByRole("button", { name: "Media", exact: true }).click();
   await page.getByRole("button", { name: "Refresh Media", exact: true }).click();
-  await media.getByRole("status").filter({ hasText: "Removal is locked" }).waitFor();
+  await media.getByRole("status").filter({ hasText: "Finish edits and uploads before removing files." }).waitFor();
   assert.equal(await uncertain.getByRole("button", { name: "Review permanent removal", exact: true }).isDisabled(), true);
   await page.getByRole("button", { name: /Add clip · In progress/ }).click();
   await page.getByRole("button", { name: "Retry confirmation", exact: true }).waitFor();

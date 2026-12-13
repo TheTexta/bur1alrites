@@ -197,7 +197,7 @@ export function GalleryEditor() {
         <section hidden={view !== "gallery"} aria-labelledby="gallery-heading">
           <div className="cms-section-header">
             <h1 id="gallery-heading" className="sr-only">Gallery</h1>
-            <p className="cms-note">Edit clip details and control what appears in the public gallery. Changes go live when saved.</p>
+            <p className="cms-note">Edits go live when saved. Reordering saves immediately.</p>
           </div>
           <div className="cms-toolbar" role="group" aria-label="Filter clips by status">
             {filters.map(value => <Action key={value} aria-pressed={filter === value} disabled={busy} onClick={() => setFilter(value)}>
@@ -207,12 +207,13 @@ export function GalleryEditor() {
           <details className="clip-help">
             <summary>Ordering, visibility & posters</summary>
             <div className="cms-stack cms-note">
-              <p id="ordering-help">In All clips, drag a clip’s handle onto another clip to move it to that position. Use Move up / Move down with the keyboard or touch, or focus the handle and press Alt + Arrow Up / Down. Each move saves immediately. Save metadata edits before reordering.</p>
-              <p>Published clips appear in the gallery. Archived clips are hidden from the gallery, but their direct links and media remain public. Archiving is not a privacy control and never deletes the master.</p>
-              <p>Playback previews use the generated HLS stream, not the archival master. The worker produces one poster per clip. You can inspect it below; choosing a frame or uploading another poster is not supported.</p>
+              <p id="ordering-help">In All clips, drag Move onto another clip or use Up and Down. With Move focused, press Alt + Up or Down.</p>
+              <p>Archiving hides a clip from the gallery. Direct links stay public and the original is kept.</p>
+              <p>Previews use the playback stream. Posters are generated automatically and can’t be replaced.</p>
             </div>
           </details>
-          {hasUnsavedChanges ? <Notice>Unsaved edits. Save each changed clip before reordering or refreshing.</Notice> : null}
+          {hasUnsavedChanges ? <Notice>Save edits before reordering or refreshing.</Notice> : null}
+          {filter !== "all" && items.some(item => statusOf(item) === filter) ? <p className="cms-note">Select All clips to reorder.</p> : null}
           {loading ? <Notice>Loading gallery…</Notice> : null}
           {loadError ? <Notice error>{loadError} <Action disabled={busy || hasUnsavedChanges || loading} onClick={() => void loadGallery()}>Retry gallery</Action></Notice> : null}
           <div className="cms-row">

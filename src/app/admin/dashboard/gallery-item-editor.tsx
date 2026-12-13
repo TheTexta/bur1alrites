@@ -56,18 +56,17 @@ export function GalleryItemEditor({
         <h2 className="clip-heading">{position + 1}. {item.title}</h2>
         <span className="clip-state" data-state={savedStatus}>{savedStatus}</span>
       </div>
-      <p className="cms-note">Direct-link slug: {item.slug}</p>
+      <p className="cms-note">Slug: {item.slug}</p>
       {previewVisible ? <AdminVideoPreview item={{ ...item, status: savedStatus }} /> : null}
-      <p className="cms-note clip-poster-note">{visibilityEditable ? "Generated poster shown before playback." : "Poster and playback appear after processing."}</p>
+      {!visibilityEditable ? <p className="cms-note clip-poster-note">Preview available after processing.</p> : null}
       {visibilityEditable ? <a className="clip-link" href={`/?video=${encodeURIComponent(item.slug)}`} target="_blank" rel="noopener noreferrer">Open {savedStatus === "archived" ? "archived " : ""}clip’s public direct link</a> : null}
-      {savedStatus === "archived" ? <p className="cms-note">Hidden from the gallery, not private. Anyone with the link can still watch.</p> : null}
-      {item.processing_error ? <Notice error>Processing failed: {item.processing_error}. Keep the original master. Ask the operator to inspect the worker; do not upload this slug again.</Notice> : null}
+      {item.processing_error ? <Notice error>Processing failed: {item.processing_error}. Keep the original and ask for help before uploading again. Don’t reuse this slug.</Notice> : null}
       <form className="cms-stack" onSubmit={event => { event.preventDefault(); if (dirty && valid && !busy) onSave(); }}>
         <div className="clip-fields">
           {fields.map(({ key, label }) => <Field key={key} label={label}>
             <input required disabled={busy} value={item[key]} onChange={event => onChange(key, event.target.value)} />
           </Field>)}
-          <Field label="Visibility" hint={visibilityEditable ? "Applies only after Save changes. Archive keeps the direct link public." : "The processing worker controls publication. Refresh the gallery to check progress."}>
+          <Field label="Visibility" hint={visibilityEditable ? "Archived clips stay public by direct link." : "Refresh the gallery to check progress."}>
             {visibilityEditable ? <select disabled={busy} value={item.status} onChange={event => onChange("status", event.target.value)}>
               <option value="published">Published — in gallery</option>
               <option value="archived">Archived — direct link only</option>
@@ -100,7 +99,6 @@ export function GalleryItemEditor({
         <Action aria-label={`Move ${item.slug} up`} disabled={position === 0 || reorderDisabled} onClick={() => onMove("up")}><ArrowUp aria-hidden="true" size={16} />Up</Action>
         <Action aria-label={`Move ${item.slug} down`} disabled={position === total - 1 || reorderDisabled} onClick={() => onMove("down")}><ArrowDown aria-hidden="true" size={16} />Down</Action>
       </div>
-      <p className="cms-note">{reorderDisabled ? "Use All clips and save edits to reorder. Wait for any current operation to finish." : "Drag Move onto another clip, or use the Up / Down buttons. Order saves immediately."}</p>
     </article>
   );
 }

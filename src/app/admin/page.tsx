@@ -16,7 +16,6 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: S
       <main className="cms-body">
         <h1 className="cms-heading">Sign in</h1>
         <div className="cms-login">
-          <p className="cms-note">Manage gallery clips, metadata and publication. Use an account with access to this site.</p>
           <LoginForm
             destination={destination}
             initialMessage={params.expired ? "Your session ended. Sign in to continue." : ""}

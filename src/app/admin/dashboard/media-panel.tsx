@@ -85,25 +85,23 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange }: {
     <section hidden={!visible} aria-labelledby="media-heading">
       <div className="cms-section-header cms-stack">
         <h1 id="media-heading" className="clip-heading">Media</h1>
-        <p className="cms-note">Inspect editor storage: originals, generated posters and playback files. Bundled assets and external embeds are not included.</p>
-        <p className="cms-note">Every registered clip is in use, including archived clips with public direct links and processing or failed clips. Only verified unused expired incoming uploads can be removed. Finalized orphan files need operator reconciliation because the worker may still use them.</p>
+        <p className="cms-note">Originals, posters and playback files.</p>
       </div>
       <div className="cms-row">
-        <p className="cms-note">{inventory ? `${inventory.entries.length} media groups inspected.` : "A complete storage and gallery read is required."}</p>
         <button type="button" className="cms-link" disabled={busy} onClick={() => { setMessage(""); void refresh(); }}>{busy ? "Inspecting media…" : "Refresh Media"}</button>
       </div>
-      {busy ? <Notice>Checking media. Keep this page open.</Notice> : null}
+      {busy ? <Notice>Checking media…</Notice> : null}
       {error ? <Notice error>{error}</Notice> : null}
       {message ? <Notice>{message}</Notice> : null}
-      {needsRefresh ? <Notice>Refresh Media to obtain a new review before any further removal. Do not blindly retry an uncertain deletion.</Notice> : null}
-      {removalBlocked ? <Notice>Removal is locked while gallery edits, a selected source, an upload retry or other editor work remains. Your work is preserved when switching sections.</Notice> : null}
-      {inventory && !inventory.deletionEnabled ? <Notice>Permanent removal is disabled by server configuration. Inspection is available; target-specific conditional deletion must be verified before enabling it.</Notice> : null}
+      {needsRefresh ? <Notice>Refresh Media to check the result before trying again.</Notice> : null}
+      {inventory?.deletionEnabled && removalBlocked ? <Notice>Finish edits and uploads before removing files.</Notice> : null}
+      {inventory && !inventory.deletionEnabled ? <Notice>Media is view-only.</Notice> : null}
       {inventory ? <div className="cms-toolbar" role="group" aria-label="Filter media">
         {[
           ["all", "All media"], ["registered", "Registered / in use"], ["eligible", "Verified unused"], ["blocked", "Uncertain / protected"],
         ].map(([value, label]) => <Action key={value} disabled={busy} aria-pressed={filter === value} onClick={() => { setFilter(value); setSelected(""); setConfirmation(""); }}>{label} · {value === "all" ? inventory.entries.length : inventory.entries.filter(entry => entry.status === value).length}</Action>)}
       </div> : null}
-      {inventory && !entries.length ? <Notice>{inventory.entries.length ? "No media matches this filter." : "No editor-managed media or registered clips were found."}</Notice> : null}
+      {inventory && !entries.length ? <Notice>{inventory.entries.length ? "No media matches this filter." : "No uploads yet."}</Notice> : null}
       <div className="cms-stack" aria-busy={busy}>
         {entries.map(entry => <article key={entry.id} className="clip-entry media-entry" aria-label={`Media: ${entry.title}`}>
           <div className="cms-row">
@@ -120,11 +118,11 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange }: {
           </div>
           <details>
             <summary>File metadata ({entry.files.length})</summary>
-            {!entry.files.length ? <p className="cms-note">No storage objects found. The registered row is still protected; nothing can be deleted here.</p> : null}
+            {!entry.files.length ? <p className="cms-note">No files found. The clip is still protected.</p> : null}
             <ul className="media-files">
               {entry.files.map(file => <li key={file.key}>
                 <p><code>{file.key}</code></p>
-                <p className="cms-note">{mediaBytes(file.size)} · {file.contentType ?? "Content type not provided by storage listing"}</p>
+                <p className="cms-note">{mediaBytes(file.size)} · {file.contentType ?? "Unknown file type"}</p>
                 <p className="cms-note">Modified: {file.modified ?? "Unavailable"} · ETag: <code>{file.etag ?? "Unavailable"}</code></p>
               </li>)}
             </ul>

@@ -205,9 +205,9 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
     <section aria-labelledby="upload-heading">
       <div className="cms-section-header">
         <h1 id="upload-heading" className="sr-only">Add clip</h1>
-        <p className="cms-note">Upload an archival MOV or MP4 source, up to 5 GiB. The master is retained separately from generated HLS playback and its poster.</p>
+        <p className="cms-note">MOV or MP4, up to 5 GiB. The original is kept.</p>
       </div>
-      <Notice>Keep this page open until the source is confirmed. Uploads cannot resume after reload, closing the tab or signing out. Confirmation retries work only in this page. Processing continues on the server after confirmation and publishes the clip automatically.</Notice>
+      <Notice>Keep this tab open until confirmation. Reloading or signing out prevents retries. The clip publishes automatically after processing.</Notice>
       <form ref={formRef} onSubmit={submit} onChange={() => setTouched(true)} className="clip-upload" aria-busy={busy}>
         <fieldset disabled={busy || Boolean(pendingUpload)}>
           <legend>Source video</legend>
@@ -219,7 +219,7 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
           {file ? <p className="cms-note clip-file-details">{file.name} · {(file.size / 1024 ** 2).toFixed(1)} MiB{metadata ? ` · ${metadata.width} × ${metadata.height}${Number.isFinite(metadata.duration) ? ` · ${Math.round(metadata.duration)} seconds` : ""}` : ""}</p> : null}
           {previewUrl ? <div className="cms-stack">
             <video ref={preview} className="clip-local-preview" src={previewUrl} controls playsInline preload="metadata" aria-label="Selected source preview" />
-            <p className="cms-note">Local source preview only. The public poster is generated during processing; poster selection is not supported.</p>
+            <p className="cms-note">Local preview. The poster is generated automatically.</p>
           </div> : null}
         </fieldset>
         <fieldset className="clip-upload-details" disabled={busy || Boolean(pendingUpload)}>
@@ -230,7 +230,7 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
             ["client", "Client", "bur1alrites"],
             ["type", "Type", "clip"],
             ["year", "Year", String(new Date().getFullYear())],
-          ].map(([name, label, placeholder]) => <Field key={name} label={label} hint={name === "slug" ? "Use a unique, stable name. Letters, numbers and hyphens; existing clips cannot be overwritten." : undefined}>
+          ].map(([name, label, placeholder]) => <Field key={name} label={label} hint={name === "slug" ? "Use a unique name with letters, numbers and hyphens." : undefined}>
             <input id={`clip-${name}`} required name={name} placeholder={placeholder} pattern={name === "slug" ? "[a-z0-9]+(-[a-z0-9]+)*" : undefined} defaultValue={name === "type" || name === "year" ? placeholder : undefined} />
           </Field>)}
         </fieldset>
