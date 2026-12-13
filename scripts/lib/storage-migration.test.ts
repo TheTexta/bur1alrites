@@ -63,5 +63,10 @@ describe("migration reconciliation", () => {
     expect(send.mock.calls[1][0].input.ContinuationToken).toBe("next-page");
     send.mockResolvedValueOnce({ IsTruncated: true });
     await expect(listObjects("portfolio-images/", { send }, "bur1alrites")).rejects.toThrow("continuation token");
+    send.mockResolvedValueOnce({ Contents: [] });
+    await expect(listObjects("portfolio-images/", { send }, "bur1alrites")).rejects.toThrow("Incomplete");
+    const repeated = { IsTruncated: true, NextContinuationToken: "repeated" };
+    send.mockResolvedValueOnce(repeated).mockResolvedValueOnce(repeated);
+    await expect(listObjects("portfolio-images/", { send }, "bur1alrites")).rejects.toThrow("continuation token");
   });
 });

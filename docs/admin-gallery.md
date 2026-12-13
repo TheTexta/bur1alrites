@@ -171,9 +171,11 @@ test objects. This has not been tested against live R2 here. Do not enable if th
 provider cannot enforce the condition.
 
 When enabled, the editor requires an explicit typed `DELETE <filename>`
-confirmation. The server binds a ten-minute signed review to the bucket,
+confirmation. The server binds a ten-minute signed review to the R2 endpoint, bucket,
 identity, destination and file fingerprint, rereads inventory/references and
-uses a conditional deletion followed by HEAD absence verification. It never
+uses a conditional deletion followed by HEAD absence verification on the same
+client. Only an object-not-found 404 counts. The shared R2 listing helper rejects
+missing pagination evidence and repeated continuation tokens. Media never
 deletes a gallery row or arbitrary client-supplied path. Removal and origin checks
 run behind the existing site-specific guard; no cross-project access is added.
 An uncertain result is never automatically retried (including by the S3 SDK,

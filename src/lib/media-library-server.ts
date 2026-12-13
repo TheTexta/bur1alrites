@@ -1,12 +1,12 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { buildImagePublicUrl, buildMediaPublicUrl } from "@/lib/media/config";
 import { portfolioImageBasePath } from "@/lib/portfolio/config";
 import type { AdminGalleryItem } from "@/lib/gallery";
 import { mediaConfirmation, type MediaEntry, type MediaFile, type MediaInventory } from "@/lib/media-library";
 import { getSupabaseUrl } from "@/lib/supabase/config";
-import { headObject, listObjects, objectCommand, r2Bucket, r2Configuration } from "../../media-worker/r2.mjs";
+import { headObject, listObjects, r2Bucket, r2Configuration } from "../../media-worker/r2.mjs";
 
 const EXPIRED_AFTER = 48 * 60 * 60 * 1000;
 const REVIEW_LIFETIME = 10 * 60 * 1000;
@@ -74,7 +74,7 @@ function file(object: ObjectInfo, source?: SourceInfo | null): MediaFile {
 }
 
 function fingerprint(entry: MediaEntry) {
-  return createHash("sha256").update(JSON.stringify({ slug: entry.slug, files: entry.files })).digest("hex");
+  return createHash("sha256").update(JSON.stringify({ endpoint: r2Configuration().endpoint, slug: entry.slug, files: entry.files })).digest("hex");
 }
 
 function deletionEnabled() { return process.env.CMS_MEDIA_DELETE_ENABLED === "true"; }
@@ -144,7 +144,7 @@ export async function inspectMedia(): Promise<MediaInventory> {
         (new RegExp(`^${SLUG}\\.(mov|mp4)$`).test(candidate.Key?.slice(base.length + 1) ?? "") && candidate.Key?.startsWith(`${base}/${destinationSlug}.`)) ||
         candidate.Key === `${base}/posters/${destinationSlug}.jpg` ||
         candidate.Key?.startsWith(`${base}/streams/${destinationSlug}/`));
-      const stable = info?.ETag && object.ETag === info.ETag &&
+      const stable = info?.ETag && /^"[^"\r\n]+"$/.test(info.ETag) && object.ETag === info.ETag &&
         info.LastModified?.getTime() === object.LastModified?.getTime() &&
         info.ContentLength === object.Size && Number.isSafeInteger(info.ContentLength) && info.ContentLength! > 0;
       const expired = info?.LastModified && info.LastModified.getTime() < Date.now() - EXPIRED_AFTER;
@@ -191,8 +191,15 @@ export async function removeUnusedMedia(body: unknown) {
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
   });
   try {
-    await client.send(objectCommand(DeleteObjectCommand, entry.files[0].key, { IfMatch: entry.files[0].etag! }));
+    const target = { Bucket: config.bucket, Key: entry.files[0].key };
+    await client.send(new DeleteObjectCommand({ ...target, IfMatch: entry.files[0].etag! }));
+    try {
+      await client.send(new HeadObjectCommand(target));
+    } catch (error) {
+      const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (failure?.$metadata?.httpStatusCode === 404 && (failure.name === "NotFound" || failure.name === "NoSuchKey")) return { removed: true };
+      throw error;
+    }
+    throw new Error("Could not verify removal. Refresh Media; do not retry blindly.");
   } finally { client.destroy(); }
-  if (await headObject(entry.files[0].key)) throw new Error("Could not verify removal. Refresh Media; do not retry blindly.");
-  return { removed: true };
 }

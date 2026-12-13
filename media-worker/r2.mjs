@@ -43,12 +43,17 @@ export async function copyObject(from, to, values = {}) {
 export async function deleteObject(key) { return r2Client().send(objectCommand(DeleteObjectCommand, key)); }
 export async function listObjects(prefix, storageClient = r2Client(), bucket = r2Bucket()) {
   const objects = [];
+  const tokens = new Set();
   let token;
   do {
     const page = await storageClient.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
+    if (typeof page.IsTruncated !== "boolean" || (page.Contents !== undefined && !Array.isArray(page.Contents))) throw new Error("Incomplete R2 listing.");
     objects.push(...(page.Contents ?? []));
     token = page.IsTruncated ? page.NextContinuationToken : undefined;
-    if (page.IsTruncated && !token) throw new Error("R2 listing did not return a continuation token.");
+    if (page.IsTruncated) {
+      if (typeof token !== "string" || !token || tokens.has(token)) throw new Error("Invalid R2 listing continuation token.");
+      tokens.add(token);
+    }
   } while (token);
   return objects;
 }

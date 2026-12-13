@@ -13,9 +13,8 @@ vi.mock("@aws-sdk/client-s3", async importOriginal => {
   };
 });
 vi.mock("../../media-worker/r2.mjs", () => ({
-  r2Configuration: () => ({ secretAccessKey: "fixture-secret" }), r2Bucket: () => "fixture-bucket",
+  r2Configuration: () => ({ secretAccessKey: "fixture-secret", bucket: "fixture-bucket", endpoint: process.env.CLOUDFLARE_S3_API_ENDPOINT }), r2Bucket: () => "fixture-bucket",
   r2Client: () => ({ send: mock.send }), headObject: mock.head, listObjects: mock.list,
-  objectCommand: (Command: new (input: unknown) => unknown, key: string, input: object = {}) => new Command({ Bucket: "fixture-bucket", Key: key, ...input }),
 }));
 import { inspectMedia, removeUnusedMedia } from "./media-library-server";
 
@@ -49,6 +48,7 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_CLOUDFLARE_R2_MEDIA_URL", "https://media.invalid/bur1alrites");
   vi.stubEnv("NEXT_PUBLIC_CLOUDFLARE_R2_PUBLIC_URL", "https://images.invalid/bur1alrites");
   vi.stubEnv("CMS_MEDIA_DELETE_ENABLED", "true");
+  vi.stubEnv("CLOUDFLARE_S3_API_ENDPOINT", "https://first.invalid");
   vi.stubEnv("NEXT_PUBLIC_PORTFOLIO_IMAGE_BASE_PATH", "portfolio-images");
   vi.clearAllMocks();
   mock.fetch.mockImplementation(async () => gallery([]));
@@ -192,14 +192,28 @@ describe("reviewed permanent removal", () => {
   });
   it("uses one conditional deletion for the reviewed expired incoming original and verifies absence", async () => {
     const body = await reviewed();
-    mock.head.mockResolvedValueOnce(info()).mockResolvedValueOnce(null);
+    mock.send.mockResolvedValueOnce({}).mockRejectedValueOnce({ name: "NotFound", $metadata: { httpStatusCode: 404 } });
     expect(await removeUnusedMedia(body)).toEqual({ removed: true });
     const command = mock.send.mock.calls[0][0];
     expect(command.constructor.name).toBe("DeleteObjectCommand");
     expect(command.input).toEqual({ Bucket: "fixture-bucket", Key: key, IfMatch: '"fixture-etag"' });
-    expect(mock.send).toHaveBeenCalledTimes(1);
+    expect(mock.send).toHaveBeenCalledTimes(2);
+    expect(mock.send.mock.calls[1][0].constructor.name).toBe("HeadObjectCommand");
+    expect(mock.send.mock.calls[1][0].input).toEqual({ Bucket: "fixture-bucket", Key: key });
     expect(mock.client).toHaveBeenCalledWith(expect.objectContaining({ maxAttempts: 1 }));
     expect(mock.destroy).toHaveBeenCalledOnce();
+  });
+  it("rejects a different account even when the bucket and object identity match", async () => {
+    const body = await reviewed();
+    vi.stubEnv("CLOUDFLARE_S3_API_ENDPOINT", "https://second.invalid");
+    await expect(removeUnusedMedia(body)).rejects.toThrow("changed");
+    expect(mock.send).not.toHaveBeenCalled();
+  });
+  it("does not accept a missing bucket as object absence", async () => {
+    const body = await reviewed();
+    mock.send.mockResolvedValueOnce({}).mockRejectedValueOnce({ name: "NoSuchBucket", $metadata: { httpStatusCode: 404 } });
+    await expect(removeUnusedMedia(body)).rejects.toMatchObject({ name: "NoSuchBucket" });
+    expect(mock.send).toHaveBeenCalledTimes(2);
   });
   it("never automatically retries a lost deletion response", async () => {
     const body = await reviewed();
@@ -212,6 +226,6 @@ describe("reviewed permanent removal", () => {
   it("reports uncertainty when absence cannot be verified", async () => {
     const body = await reviewed();
     await expect(removeUnusedMedia(body)).rejects.toThrow("verify removal");
-    expect(mock.send).toHaveBeenCalledTimes(1);
+    expect(mock.send).toHaveBeenCalledTimes(2);
   });
 });
