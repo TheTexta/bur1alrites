@@ -3,7 +3,7 @@
 A video portfolio built with Next.js, React and Three.js. Supabase provides
 authentication and gallery metadata; Cloudflare R2 stores media.
 
-- Responsive gallery with viewport-loaded hover previews and adaptive HLS playback.
+- Responsive gallery with desktop hover previews, intent-only mobile previews and adaptive HLS playback.
 - Full video rooms with direct links at `/?video=<slug>`.
 - An authenticated editor for uploads, metadata, ordering and archive visibility.
 - A navigation bridge for previews embedded in the parent portfolio at `dextery.dev`.
@@ -51,10 +51,36 @@ For an existing installation, confirm its migrations rather than reapplying them
 ## Checks
 
 ```bash
+npm run doctor
+npm run check
 npm test
-npm run lint
+npm run test:e2e
+npm run verify
 npm run assets:check
 ```
+
+| Command | Scope |
+| --- | --- |
+| `doctor` | Read-only local Node 22+, dependency resolution and lockfile drift checks. No env values, network, installs or repairs. |
+| `check` | ESLint, Next route type generation and TypeScript. |
+| `test` | All deterministic unit/integration tests, including access, uploads, media processing and retained Worker safeguards. |
+| `test:e2e` | Starts its own loopback Next server and fixture-only database, then runs CMS and public playback/navigation browser acceptance. Requires installed Playwright Chromium and FFmpeg. |
+| `verify` | `check`, all unit/integration tests and `build:offline`. Browser tests remain a separate command. |
+
+`build:offline` uses sanitized dummy configuration and Webpack, disables telemetry,
+and refuses any Next `.env` files (except `.env.example`) instead of touching
+them. Run it and `test:e2e` in a clean checkout/worktree with dependencies already
+available. Neither command installs packages, deploys, uses production credentials
+or mutates shared services. Builds/dev servers write local `.next` output and need
+adequate disk space; they are not a network sandbox. CI runs both `verify` and
+fixture browser tests without production secrets.
+
+The public gallery reads published items and their descriptions in a single
+uncached query, so edits, withdrawals and worker publications are visible on
+the next successful server read. Gallery read errors
+fail closed rather than displaying a hard-coded historical catalogue. Existing
+delivery objects/direct URLs are not revoked by this application-level filtering;
+archiving remains gallery withdrawal, not privacy or media deletion.
 
 `assets:check` compiles the retained Worker without deploying. To check and serve
 the production application locally, with configuration in place:

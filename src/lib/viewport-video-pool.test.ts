@@ -22,14 +22,14 @@ function controller() { return { destroy: vi.fn(), startLoading: vi.fn(), stopLo
 const pools: ReturnType<typeof createViewportVideoPool>[] = [];
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
 
-function setup(createVideo?: () => Video) {
+function setup(createVideo?: () => Video, preloadVisible = true) {
   const videos: Video[] = [];
   const controllers: ReturnType<typeof controller>[] = [];
   const attach = vi.fn<typeof attachHlsStream>(async () => { const c = controller(); controllers.push(c); return c; });
   const onReady = vi.fn();
   const onUnavailable = vi.fn();
   const pool = createViewportVideoPool(new Map([["a", "a.m3u8"], ["b", "b.m3u8"], ["offscreen", "offscreen.m3u8"]]), {
-    preferNative: false, onReady, onUnavailable, attach,
+    preferNative: false, preloadVisible, onReady, onUnavailable, attach,
     createVideo: () => { const video = createVideo?.() ?? new Video(); videos.push(video); return video as unknown as HTMLVideoElement; },
   });
   pools.push(pool);
@@ -66,6 +66,32 @@ describe("viewport preview videos", () => {
     expect(attach).toHaveBeenCalledTimes(2);
     expect(videos[1].paused).toBe(true);
     pool.dispose();
+  });
+
+  it("does not attach mobile streams on visibility, scroll or tab restore before intent", async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal("document", page);
+    const { pool, attach, videos } = setup(undefined, false);
+    pool.setVisible("a", true);
+    pool.setVisible("b", true);
+    pool.setVisible("a", false);
+    pool.setVisible("a", true);
+    page.hidden = true;
+    page.dispatchEvent(new Event("visibilitychange"));
+    page.hidden = false;
+    page.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(attach).not.toHaveBeenCalled();
+    expect(videos).toHaveLength(0);
+    pool.activate("a");
+    await settle();
+    expect(attach).toHaveBeenCalledOnce();
+    expect(videos[0].play).toHaveBeenCalledOnce();
+    pool.deactivate();
+    pool.setVisible("b", true);
+    expect(attach).toHaveBeenCalledOnce();
+    pool.setVisible("a", false);
+    expect(attach.mock.calls[0][2]!.signal!.aborted).toBe(true);
   });
 
   it("releases videos and cancels recovery when scrolled away, even while active", async () => {

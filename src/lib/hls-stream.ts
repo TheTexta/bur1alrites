@@ -1,3 +1,5 @@
+import { lowestHlsRendition } from "./hls-rendition";
+
 export type HlsStreamController = {
   destroy: () => void;
   startLoading: () => void;
@@ -9,6 +11,7 @@ type AttachHlsStreamOptions = {
   onFatalError?: () => void;
   preferNative?: boolean;
   preview?: boolean;
+  lowBandwidth?: boolean;
   signal?: AbortSignal;
 };
 
@@ -58,22 +61,33 @@ export async function attachHlsStream(
   options: AttachHlsStreamOptions = {},
 ): Promise<HlsStreamController> {
   options.signal?.throwIfAborted();
+  const attachNative = async () => {
+    let nativeUrl = manifestUrl;
+    if (options.lowBandwidth) {
+      const response = await fetch(manifestUrl, { signal: options.signal });
+      if (!response.ok) throw new Error("Could not load the mobile HLS manifest.");
+      nativeUrl = lowestHlsRendition(await response.text(), manifestUrl);
+      options.signal?.throwIfAborted();
+    }
+    return attachNativeStream(video, nativeUrl, options);
+  };
   if (options.preferNative && video.canPlayType(HLS_MIME_TYPE)) {
-    return attachNativeStream(video, manifestUrl, options);
+    return attachNative();
   }
 
   const { default: Hls } = await import("hls.js");
   options.signal?.throwIfAborted();
 
   if (Hls.isSupported()) {
+    const limited = options.preview || options.lowBandwidth;
     const player = new Hls({
       autoStartLoad: true,
-      capLevelToPlayerSize: !options.preview,
-      maxBufferLength: options.preview ? 4 : 12,
-      ...(options.preview ? { maxMaxBufferLength: 4 } : {}),
-      startLevel: options.startLevel ?? -1,
+      capLevelToPlayerSize: !limited,
+      maxBufferLength: limited ? 4 : 12,
+      ...(limited ? { maxMaxBufferLength: 4 } : {}),
+      startLevel: options.startLevel ?? (options.lowBandwidth ? 0 : -1),
     });
-    if (options.preview) player.autoLevelCapping = 0;
+    if (limited) player.autoLevelCapping = 0;
 
     player.on(Hls.Events.ERROR, (_, data) => {
       if (data.fatal) {
@@ -91,7 +105,7 @@ export async function attachHlsStream(
   }
 
   if (video.canPlayType(HLS_MIME_TYPE)) {
-    return attachNativeStream(video, manifestUrl, options);
+    return attachNative();
   }
 
   throw new Error("This browser cannot play HLS video.");

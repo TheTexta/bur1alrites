@@ -445,6 +445,7 @@ export function HeroScene({
             displacementDirections={quality.displacementDirections}
             lightSampleInterval={quality.lightSampleInterval}
             preferNativeHls={preferNativeHls}
+            lowBandwidth={mobileView}
             telemetrySource="hero"
             playing={!roomOpen}
           />

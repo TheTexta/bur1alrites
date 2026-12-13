@@ -48,6 +48,16 @@ async function galleryRequest(path: string, init?: RequestInit) {
   });
 }
 
+// Read public fields and eligibility in the same snapshot. A slug may be
+// withdrawn or republished independently of the application's lifecycle.
+export async function listPublicGalleryItems(): Promise<GalleryItem[]> {
+  const response = await galleryRequest(
+    "gallery_items?select=slug,extension,width,height,title,client,type,year&status=eq.published&order=sort_order.asc,created_at.asc",
+  );
+  if (!response.ok) throw new Error("Could not read the public gallery.");
+  return await response.json() as GalleryItem[];
+}
+
 export async function listGalleryItems(options?: { publishedOnly?: boolean }) {
   const status = options?.publishedOnly ? "&status=eq.published" : "";
   const response = await galleryRequest(

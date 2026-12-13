@@ -6,19 +6,28 @@ masters rather than browser playback URLs.
 
 ## Preview lifecycle
 
-Gallery cards initially show resized posters. In and just outside the viewport,
-preview players preload a paused first frame. HLS.js previews select the lowest
-rendition with a four-second forward buffer; hero and full-room streams retain
-adaptive quality. The hero starts at the lowest rendition, normally 540p, with
-720p/1080p available when source dimensions permit.
+Gallery cards initially show resized posters. On desktop, in and just outside
+the viewport, preview players preload a paused first frame. Mobile cards do not
+attach HLS or fetch manifests/segments until tapped; entering the viewport,
+scrolling and restoring a tab are not playback intent. HLS.js previews select the
+lowest rendition with a four-second forward buffer.
+
+The hero retains its intended autoplay/Three.js presentation. On mobile, HLS.js
+is capped to the lowest rendition (normally 540p) with a four-second buffer; native
+HLS resolves that rendition from the current master manifest rather than guessing
+a versioned media path. Native buffer length is controlled by the browser.
+Desktop heroes and full rooms retain adaptive 720p/1080p where available.
+The full-room module loads only after an open event or an explicit `?video=` link;
+its first requested video is retained while the module downloads.
 
 Only the active preview plays and uploads video frames to the 3D scene.
-Scrolling away releases streams/video resources; HTML and mobile rendering use
-the same viewport policy. Posters remain visible until a playback frame arrives.
+Scrolling away releases streams/video resources. Posters remain visible until a
+playback frame arrives. Mobile keeps the same release/recovery policy without
+desktop's speculative preload.
 
 Desktop gallery planes render within a 20% viewport buffer on every edge so camera
 parallax does not expose missing panels; desktop video preloading also covers the
-horizontal buffer. The HTML/mobile loading policy is unchanged.
+horizontal buffer. The desktop HTML fallback retains its preload policy too.
 
 Failed previews are discarded. Active previews get at most two automatic
 recovery attempts, after 0.5s and 1.5s; eight seconds without playback progress

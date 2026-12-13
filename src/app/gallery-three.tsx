@@ -11,7 +11,7 @@ import {
   getVideoPreviewHref,
   openPreviewVideo,
 } from "./preview-navigation-bridge";
-import { OPEN_ROOM_EVENT, openVideoRoom } from "./video-room";
+import { OPEN_ROOM_EVENT, openVideoRoom } from "./video-room-events";
 import { HERO_EYE_Y, SCREEN_Z } from "./scene-layout";
 import { VideoThumb } from "./video-thumb";
 import { useGalleryTargets } from "./gallery-target-provider";

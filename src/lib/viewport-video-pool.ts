@@ -20,6 +20,7 @@ export function createViewportVideoPool(
   manifests: Map<string, string>,
   options: {
     preferNative: boolean;
+    preloadVisible?: boolean;
     onReady: (slug: string, video: HTMLVideoElement) => void;
     onUnavailable?: (slug: string) => void;
     createVideo?: () => HTMLVideoElement;
@@ -151,6 +152,8 @@ export function createViewportVideoPool(
 
   function ensure(slug: string): Preview | null {
     if (disposed || page?.hidden || !manifests.has(slug)) return null;
+    // Mobile visibility is not playback intent, including after a tab restore.
+    if (options.preloadVisible === false && active !== slug) return null;
     const existing = previews.get(slug);
     if (existing) return existing;
     const video = options.createVideo?.() ?? document.createElement("video");

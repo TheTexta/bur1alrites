@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RenderMode } from "@/lib/browser-render-mode";
 import { createViewportVideoPool } from "@/lib/viewport-video-pool";
 import { getVideoPreviewHref } from "./preview-navigation-bridge";
-import { OPEN_ROOM_EVENT, openVideoRoom } from "./video-room";
+import { OPEN_ROOM_EVENT, openVideoRoom } from "./video-room-events";
 
 const ACTIVATE_PREVIEW_EVENT = "portfolio:activate-preview";
 const PRELOAD_MARGIN = "25% 0px";
@@ -45,6 +45,7 @@ export function VideoThumb({
 
     const pool = createViewportVideoPool(new Map([[slug, manifestUrl]]), {
       preferNative: isWebKitSafe,
+      preloadVisible: !playInFrameOnTap,
       createVideo: () => video,
       onReady: () => {
         if (activeRef.current) setHasFirstFrame(true);
@@ -87,7 +88,7 @@ export function VideoThumb({
       poolRef.current = null;
       pool.dispose();
     };
-  }, [isWebKitSafe, manifestUrl, slug]);
+  }, [isWebKitSafe, manifestUrl, playInFrameOnTap, slug]);
 
   function stopPreview() {
     activeRef.current = false;

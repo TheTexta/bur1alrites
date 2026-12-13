@@ -6,8 +6,8 @@ import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import { EffectPass, type EffectComposer as EffectComposerImpl } from "postprocessing";
 import * as THREE from "three";
 
-import type { GallerySceneItem } from "./gallery-three";
 import { createRoomSession, type RoomSession } from "./room-session";
+import { OPEN_ROOM_EVENT, type RoomVideo } from "./video-room-events";
 
 import {
   setVideoRoomOpen,
@@ -23,20 +23,6 @@ import {
   getScreenLayout,
   type ScreenLayout,
 } from "./scene-layout";
-
-export const OPEN_ROOM_EVENT = "portfolio:open-room";
-
-export type RoomVideo = {
-  manifestUrl: string;
-  posterUrl: string;
-  label: string;
-  width: number;
-  height: number;
-};
-
-export function openVideoRoom(detail: RoomVideo) {
-  window.dispatchEvent(new CustomEvent<RoomVideo>(OPEN_ROOM_EVENT, { detail }));
-}
 
 // Headroom left around the screen so pointer drift never pushes an edge out of frame.
 const FIT_MARGIN = 1.2;
@@ -184,13 +170,13 @@ function RoomScene({
 export function VideoRoom({
   preferNativeHls,
   isMobile,
-  items,
+  initialVideo,
 }: {
   preferNativeHls: boolean;
   isMobile: boolean;
-  items: GallerySceneItem[];
+  initialVideo: RoomVideo;
 }) {
-  const [video, setVideo] = useState<RoomVideo | null>(null);
+  const [video, setVideo] = useState<RoomVideo | null>(initialVideo);
   // Drives the crossfade: false both before entering and while leaving, true once faded in.
   const [visible, setVisible] = useState(false);
   const [walking, setWalking] = useState(false);
@@ -235,20 +221,6 @@ export function VideoRoom({
     window.addEventListener(OPEN_ROOM_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_ROOM_EVENT, onOpen);
   }, []);
-
-  useEffect(() => {
-    const slug = new URLSearchParams(window.location.search).get("video");
-    const item = items.find((entry) => entry.slug === slug && entry.manifestUrl);
-    if (!item?.manifestUrl) return;
-
-    openVideoRoom({
-      manifestUrl: item.manifestUrl,
-      posterUrl: item.previewUrl,
-      label: `${item.title}, ${item.client}, ${item.type}, ${item.year}`,
-      width: item.width,
-      height: item.height,
-    });
-  }, [items]);
 
   useEffect(() => {
     if (!video) return;

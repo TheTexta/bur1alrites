@@ -117,6 +117,7 @@ export function ScreenPanel({
   displacementDirections = 8,
   lightSampleInterval = 4,
   preferNativeHls = false,
+  lowBandwidth = false,
   telemetrySource,
 }: {
   manifestUrl: string;
@@ -128,6 +129,7 @@ export function ScreenPanel({
   displacementDirections?: number;
   lightSampleInterval?: number | null;
   preferNativeHls?: boolean;
+  lowBandwidth?: boolean;
   telemetrySource?: ScenePerformanceSource;
 }) {
   const meshRef = useRef<THREE.Mesh>(null);
@@ -241,10 +243,13 @@ export function ScreenPanel({
 
     let controller: Awaited<ReturnType<typeof attachHlsStream>> | null = null;
     let cancelled = false;
+    const abort = new AbortController();
 
     void attachHlsStream(video, manifestUrl, {
       startLevel: 0,
       preferNative: preferNativeHls,
+      lowBandwidth,
+      signal: abort.signal,
     })
       .then((nextController) => {
         if (cancelled) {
@@ -258,13 +263,14 @@ export function ScreenPanel({
 
     return () => {
       cancelled = true;
+      abort.abort();
       unregisterTelemetry();
       controller?.destroy();
       texture.dispose();
       textureRef.current = null;
       videoRef.current = null;
     };
-  }, [manifestUrl, preferNativeHls, telemetrySource]);
+  }, [manifestUrl, preferNativeHls, lowBandwidth, telemetrySource]);
 
   useEffect(() => {
     const mesh = meshRef.current;
@@ -388,7 +394,7 @@ export function ScreenPanel({
       (mesh.material as THREE.Material | undefined)?.dispose();
       grainShaderRef.current = null;
     };
-  }, [manifestUrl, displaced, displacementProgressRef, layout.width, layout.height, displacementDirections]);
+  }, [manifestUrl, preferNativeHls, lowBandwidth, displaced, displacementProgressRef, layout.width, layout.height, displacementDirections]);
 
   useFrame((state, delta) => {
     const shader = grainShaderRef.current;

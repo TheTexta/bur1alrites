@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { offlineEnvironment, nextBinary } from "./lib/offline-environment.mjs";
+
+const env = offlineEnvironment();
+const artifacts = await mkdtemp(join(tmpdir(), "bur1alrites-e2e-"));
+const items = ["alpha", "gamma"].map((slug, index) => ({
+  slug, extension: "mp4", width: 320, height: 180,
+  title: index ? "Gamma" : "Alpha", client: "Fixture client", type: "clip", year: "2026",
+  status: "published", sort_order: index,
+}));
+// Public server rendering also uses fixtures: no real database, Auth or R2 access.
+const fixture = createServer((request, response) => {
+  const url = new URL(request.url, "http://127.0.0.1");
+  if (request.method !== "GET" || url.pathname !== "/rest/v1/gallery_items") {
+    response.writeHead(405).end();
+    return;
+  }
+  const columns = (url.searchParams.get("select") || "").split(",");
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify(items.map(item => Object.fromEntries(columns.map(column => [column, item[column]])))));
+});
+fixture.listen(0, "127.0.0.1");
+await once(fixture, "listening");
+const fixturePort = fixture.address().port;
+const reservation = createServer();
+reservation.listen(0, "127.0.0.1");
+await once(reservation, "listening");
+const port = reservation.address().port;
+await new Promise(resolve => reservation.close(resolve));
+Object.assign(env, {
+  NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${fixturePort}`,
+  SUPABASE_SERVICE_ROLE_KEY: "offline-service-key",
+  NEXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
+  CMS_TEST_BASE_URL: `http://127.0.0.1:${port}`,
+  CMS_BROWSER_ARTIFACTS: artifacts,
+});
+const server = spawn(process.execPath, [nextBinary, "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(port)], {
+  stdio: "inherit", env,
+});
+let stopped = false;
+server.on("exit", () => { stopped = true; });
+server.on("error", error => { console.error(error.message); stopped = true; });
+
+async function run(script) {
+  const child = spawn(process.execPath, [script], { stdio: "inherit", env });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 0, `${script} failed`);
+}
+try {
+  let ready = false;
+  for (let attempt = 0; attempt < 120 && !stopped; attempt++) {
+    try {
+      const response = await fetch(`${env.CMS_TEST_BASE_URL}/admin`, { signal: AbortSignal.timeout(2_000) });
+      if (response.ok) { ready = true; break; }
+    } catch { /* The local compiler may still be starting. */ }
+    await delay(500);
+  }
+  assert(ready, "Offline Next server did not become ready.");
+  await run("scripts/test-cms-browser.mjs");
+  await run("scripts/test-public-browser.mjs");
+} finally {
+  if (!stopped) {
+    server.kill("SIGTERM");
+    await Promise.race([once(server, "exit"), delay(5_000).then(() => {
+      if (!stopped) server.kill("SIGKILL");
+    })]);
+  }
+  await new Promise(resolve => fixture.close(resolve));
+  console.log(`Fixture artifacts: ${artifacts}`);
+}

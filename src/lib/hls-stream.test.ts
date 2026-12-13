@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachHlsStream } from "./hls-stream";
 
 type Player = {
@@ -36,6 +36,37 @@ const asVideo = (video: Video) => video as unknown as HTMLVideoElement;
 
 describe("HLS stream lifetime", () => {
   beforeEach(() => { state.players.length = 0; state.supported = true; });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("bounds mobile hero loading without changing desktop/full-room adaptation", async () => {
+    const mobile = await attachHlsStream(asVideo(new Video()), "hero.m3u8", { lowBandwidth: true });
+    expect(state.players[0].config).toMatchObject({ startLevel: 0, maxBufferLength: 4, maxMaxBufferLength: 4 });
+    expect(state.players[0].autoLevelCapping).toBe(0);
+    const desktop = await attachHlsStream(asVideo(new Video()), "hero.m3u8");
+    expect(state.players[1].config).toMatchObject({ startLevel: -1, maxBufferLength: 12, capLevelToPlayerSize: true });
+    expect(state.players[1].autoLevelCapping).toBe(-1);
+    mobile.destroy();
+    desktop.destroy();
+  });
+
+  it("selects the lowest native mobile rendition and respects teardown during resolution", async () => {
+    const manifestUrl = "https://media.invalid/streams/hero/master.m3u8";
+    const manifest = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6500000\nv1/1080p/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1250000\nv1/540p/index.m3u8\n";
+    const fetchManifest = vi.fn(async () => new Response(manifest));
+    vi.stubGlobal("fetch", fetchManifest);
+    const video = new Video();
+    video.canPlayType.mockReturnValue("maybe");
+    const stream = await attachHlsStream(asVideo(video), manifestUrl, { preferNative: true, lowBandwidth: true });
+    expect(video.src).toBe("https://media.invalid/streams/hero/v1/540p/index.m3u8");
+    expect(state.players).toHaveLength(0);
+    stream.destroy();
+    const abort = new AbortController();
+    fetchManifest.mockImplementationOnce(async () => { abort.abort(); return new Response(manifest); });
+    await expect(attachHlsStream(asVideo(video), manifestUrl, {
+      preferNative: true, lowBandwidth: true, signal: abort.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(video.src).toBe("");
+  });
 
   it("reports fatal HLS errors, but leaves nonfatal recovery to HLS.js", async () => {
     const onFatalError = vi.fn();

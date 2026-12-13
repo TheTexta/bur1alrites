@@ -137,7 +137,13 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
 
 ## Offline verification
 
-`npm test`, `npm run lint`, `npx next typegen` and `npx tsc --noEmit` run locally.
+`npm run check` runs lint and generated-route/TypeScript checks; `npm test` runs
+all unit/integration tests. `npm run verify` adds a dummy-config, offline build.
+The standalone `npm run test:e2e` owns a loopback fixture database and Next server,
+runs the existing CMS acceptance below, then tests mobile intent-only playback
+and lazy direct-link room navigation. Both offline commands require a clean
+checkout without Next `.env` files; neither loads production credentials.
+
 The tests cover legacy/shadow/shared authorization, caller-JWT membership, shared
 fail-closed behavior, sequential order movement/interruption and source validation,
 alongside the existing guarded multipart/master lifecycle suite.
