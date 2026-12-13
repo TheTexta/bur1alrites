@@ -36,6 +36,181 @@
 .cms[data-cms-theme="dark"] {
   color-scheme: dark;
 }
+/* Image editors, including native Payload fields outside the workspace header. */
+.cms-gallery-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.cms-gallery-filters > div {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  font: 500 0.75rem/1.5 var(--cms-text);
+}
+.cms-gallery-filters span {
+  position: relative;
+}
+.cms-gallery-filters svg {
+  position: absolute;
+  top: 0.875rem;
+  left: 0.75rem;
+  pointer-events: none;
+}
+.cms-gallery-filters :is(input, select) {
+  min-height: 2.75rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--cms-canvas);
+  color: var(--cms-ink);
+  border: 1px solid currentColor;
+  border-radius: 0;
+  font: 400 1rem/1.5 var(--cms-text);
+}
+.cms-gallery-filters input {
+  padding-left: 2.5rem;
+}
+.cms-gallery-filters select {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 2.5rem;
+}
+.cms-gallery-filters select + svg {
+  left: auto;
+  right: 0.75rem;
+}
+.cms-gallery-filters input::placeholder {
+  color: var(--cms-muted);
+  opacity: 1;
+}
+.cms-gallery-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid currentColor;
+  padding-bottom: 0.75rem;
+  font-size: 0.75rem;
+}
+@media (min-width: 40rem) {
+  .cms-gallery-filters {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+  .cms-gallery-filters > div:first-child {
+    flex: 1;
+  }
+  .cms-gallery-filters > div:last-child {
+    width: 16rem;
+  }
+}
+.cms-gallery {
+  --cms-row: 4.8rem;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.75rem;
+  min-width: 0;
+  color: var(--cms-ink, inherit);
+}
+@media (min-width: 40rem) {
+  .cms-gallery {
+    --cms-row: 7.2rem;
+    gap: 1rem;
+  }
+}
+.cms-gallery > .cms-gallery-item {
+  --cms-ratio: 1.333333;
+  --cms-basis: calc(var(--cms-ratio) * var(--cms-row));
+  flex: var(--cms-ratio) 1 var(--cms-basis);
+  min-width: 0;
+  max-width: min(100%, calc(var(--cms-basis) * 1.5));
+  scroll-margin-top: 8rem;
+  overflow-wrap: anywhere;
+}
+.cms-gallery .cms-thumbnail {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--cms-ratio);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  outline-offset: 3px;
+}
+.cms-gallery .cms-thumbnail > .cms-gallery-error {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 0.5rem;
+  border: 1px solid currentColor;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.cms-gallery button.cms-thumbnail:enabled {
+  cursor: pointer;
+}
+.cms-gallery .cms-thumbnail > img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cms-gallery .cms-thumbnail > img[hidden] {
+  display: none;
+}
+.cms-gallery .cms-thumbnail:focus-visible {
+  outline: 2px solid currentColor;
+}
+.cms-gallery .cms-thumbnail[aria-pressed="true"] {
+  outline: 3px solid currentColor;
+}
+.cms-gallery .cms-gallery-mark {
+  position: absolute;
+  inset: 0.25rem 0.25rem auto auto;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  background: var(--cms-canvas, Canvas);
+  border: 1px solid currentColor;
+}
+.cms-gallery .cms-gallery-caption {
+  display: block;
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.cms-gallery-frame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
+  pointer-events: none;
+  outline: 1px solid currentColor;
+  outline-offset: 3px;
+  opacity: 0;
+}
+.cms-gallery-frame[data-visible] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cms-gallery-frame {
+    transition: opacity 120ms ease-out;
+  }
+  .cms-gallery-frame[data-visible] {
+    transition-property: opacity, transform, width, height;
+    transition-duration: 120ms, 250ms, 250ms, 250ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
 .cms-workspace {
   min-height: 100dvh;
   display: flex;

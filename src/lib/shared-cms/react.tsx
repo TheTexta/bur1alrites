@@ -6,6 +6,9 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type CSSProperties,
+  type ReactElement,
+  type RefObject,
   type ReactNode,
 } from "react";
 import {
@@ -16,6 +19,92 @@ import {
   themes,
   type Stage,
 } from "./core";
+import { gallerySize, mountGallery } from "./gallery";
+
+export function galleryItem(width?: number | null, height?: number | null) {
+  return {
+    className: "cms-gallery-item",
+    style: gallerySize(width, height) as CSSProperties | undefined,
+  };
+}
+
+/** Supply a controlled search input and a site-specific filter select. */
+export function GalleryFilters({
+  children: [search, filter],
+}: {
+  children: [ReactElement<{ id: string }>, ReactElement<{ id: string }>];
+}) {
+  return (
+    <div className="cms-gallery-filters">
+      <div>
+        <label htmlFor={search.props.id}>Find a photograph</label>
+        <span>
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <circle cx="10.5" cy="10.5" r="7.5" />
+            <path d="m16 16 5 5" />
+          </svg>
+          {search}
+        </span>
+      </div>
+      <div>
+        <label htmlFor={filter.props.id}>Filter photographs</label>
+        <span>
+          {filter}
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function ImageGallery({
+  label,
+  children,
+  gridRef,
+  className = "",
+}: {
+  label: string;
+  children: ReactNode;
+  gridRef?: RefObject<HTMLDivElement | null>;
+  className?: string;
+}) {
+  const local = useRef<HTMLDivElement>(null);
+  const grid = gridRef ?? local;
+  const frame = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (grid.current && frame.current)
+      return mountGallery(grid.current, frame.current);
+  }, [grid]);
+  return (
+    <div
+      ref={grid}
+      className={`cms-gallery ${className}`}
+      role="group"
+      aria-label={label}
+    >
+      <span className="cms-gallery-frame" ref={frame} aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
 
 export function ThemeSelect() {
   const select = useRef<HTMLSelectElement>(null);
