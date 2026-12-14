@@ -1,3 +1,15 @@
+/* Elastic overscroll exposes the document behind a full-page workspace. */
+:is(html, body):has(.cms-workspace:not([data-cms-inline])) {
+  color-scheme: light dark;
+  background-color: light-dark(#fff, #000);
+}
+:is(html, body):has(.cms-workspace[data-cms-theme="light"]:not([data-cms-inline])) {
+  color-scheme: light;
+}
+:is(html, body):has(.cms-workspace[data-cms-theme="dark"]:not([data-cms-inline])) {
+  color-scheme: dark;
+}
+
 .cms .cms-stack { display: grid; gap: 1.25rem; }
 .cms .cms-login { max-width: 28rem; margin: 3rem auto; }
 .cms .cms-login > * + * { margin-top: 1.5rem; }
