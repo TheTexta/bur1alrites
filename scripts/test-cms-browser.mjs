@@ -159,6 +159,21 @@ const check = async (condition, message) => {
   await page.waitForFunction(condition, null, { timeout: 15000 });
   if (message) console.log(`PASS ${message}`);
 };
+const clickHeader = async name => {
+  // The mobile masthead scrolls away; return to the document top before using it.
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await check(() => {
+    const rect = document.querySelector(".cms-masthead")?.getBoundingClientRect();
+    return window.scrollY === 0 && rect && rect.top >= 0 && rect.bottom <= innerHeight;
+  });
+  const control = page.locator(".cms-masthead").getByRole("button", { name, exact: true });
+  assert.equal(await control.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.left >= 0
+      && rect.bottom <= innerHeight && rect.right <= innerWidth;
+  }), true, "Header control is reachable in the viewport after returning to the top.");
+  await control.click();
+};
 try {
   await page.goto(`${base}/admin/dashboard`);
   await page.getByRole("button", { name: "Retry gallery", exact: true }).waitFor();
@@ -272,13 +287,13 @@ try {
   await page.screenshot({ path: join(artifacts, "gallery-mobile-dark.png"), fullPage: true });
   await check(() => document.documentElement.scrollWidth <= innerWidth, "mobile gallery has no horizontal overflow");
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await clickHeader("Account");
   await check(() => document.documentElement.scrollWidth <= innerWidth, "320px Account tray has no horizontal overflow");
   await page.screenshot({ path: join(artifacts, "account-320-dark.png"), fullPage: true });
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await clickHeader("Close");
   await page.setViewportSize({ width: 390, height: 844 });
 
-  await page.getByRole("button", { name: "Add clip", exact: true }).click();
+  await clickHeader("Add clip");
   await page.locator("#clip-file").setInputFiles({ name: "not-a-video.txt", mimeType: "text/plain", buffer: Buffer.from("fixture") });
   await page.getByRole("alert").filter({ hasText: "Choose a MOV or MP4" }).waitFor();
   await page.locator("#clip-file").setInputFiles(source);
@@ -292,13 +307,13 @@ try {
   assert.equal(prepared, 1);
   assert.equal(transferred, 1);
   assert.equal(confirmations, 3);
-  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await clickHeader("Gallery");
   await clip("alpha").getByLabel("Title", { exact: true }).fill("Retained during upload retry");
-  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await clickHeader("Media");
   await page.getByRole("button", { name: "Refresh Media", exact: true }).click();
   await media.getByRole("status").filter({ hasText: "Finish edits and uploads before removing files." }).waitFor();
   assert.equal(await uncertain.getByRole("button", { name: "Review permanent removal", exact: true }).isDisabled(), true);
-  await page.getByRole("button", { name: /Add clip · In progress/ }).click();
+  await clickHeader(/Add clip · In progress/);
   await page.getByRole("button", { name: "Retry confirmation", exact: true }).waitFor();
   assert.equal(await page.locator("#clip-title").isDisabled(), true);
   confirmationFailure = false;

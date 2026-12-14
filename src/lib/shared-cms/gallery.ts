@@ -6,8 +6,18 @@ export function gallerySize(width?: number | null, height?: number | null) {
 }
 
 export function mountGallery(grid: HTMLElement, frame: HTMLElement) {
-  const hide = () => frame.removeAttribute("data-visible");
+  let current: HTMLElement | null = null;
+  const hide = () => {
+    current = null;
+    frame.removeAttribute("data-visible");
+  };
+  const eligible = (tile: HTMLElement) =>
+    tile.matches("button:enabled, a[href]") &&
+    !tile.closest('[aria-hidden="true"], [aria-disabled="true"], [hidden], [inert]') &&
+    tile.closest(".cms-gallery") === grid &&
+    !grid.querySelector(".cms-thumbnail:focus-visible");
   const position = (photo: HTMLElement) => {
+    current = photo;
     const bounds = grid.getBoundingClientRect();
     const tile = photo.getBoundingClientRect();
     const zoom = grid.currentCSSZoom || 1;
@@ -23,17 +33,16 @@ export function mountGallery(grid: HTMLElement, frame: HTMLElement) {
   function hover(event: PointerEvent) {
     if (event.pointerType === "touch") return hide();
     const photo =
-      event.target instanceof Element &&
-      event.target.closest<HTMLElement>(".cms-thumbnail");
-    if (photo && !photo.matches(':disabled, [aria-hidden="true"]'))
-      position(photo);
+      event.target instanceof Element && event.target.closest<HTMLElement>(".cms-thumbnail");
+    // Keep travel continuous across gaps, but never highlight static previews.
+    if (photo) {
+      if (eligible(photo)) position(photo);
+      else hide();
+    } else if (event.target !== grid) hide();
   }
   function realign() {
-    if (!frame.hasAttribute("data-visible")) return;
-    const hovered = grid.querySelector<HTMLElement>(
-      '.cms-thumbnail:hover:not(:disabled, [aria-hidden="true"])',
-    );
-    if (hovered) position(hovered);
+    if (!current) return;
+    if (eligible(current) && current.matches(":hover")) position(current);
     else hide();
   }
   // Private libraries and old graph records may lack intrinsic dimensions.
@@ -50,15 +59,30 @@ export function mountGallery(grid: HTMLElement, frame: HTMLElement) {
   }
   const loaded = (event: Event) => sizePreview(event.target);
   grid.querySelectorAll("img").forEach(sizePreview);
-  const resize = new ResizeObserver(realign);
-  resize.observe(grid);
+  const resize = window.ResizeObserver && new ResizeObserver(realign);
+  resize?.observe(grid);
+  const mutations = new MutationObserver(realign);
+  mutations.observe(grid, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["disabled", "aria-disabled", "aria-hidden", "hidden", "inert", "href"],
+  });
+  const focus = () => {
+    if (grid.querySelector(".cms-thumbnail:focus-visible")) hide();
+  };
+  grid.addEventListener("focusin", focus);
+  grid.addEventListener("keydown", hide);
   grid.addEventListener("load", loaded, true);
   grid.addEventListener("pointerover", hover);
   grid.addEventListener("pointerleave", hide);
   grid.addEventListener("pointercancel", hide);
   return () => {
-    resize.disconnect();
+    resize?.disconnect();
+    mutations.disconnect();
     hide();
+    grid.removeEventListener("focusin", focus);
+    grid.removeEventListener("keydown", hide);
     grid.removeEventListener("load", loaded, true);
     grid.removeEventListener("pointerover", hover);
     grid.removeEventListener("pointerleave", hide);
