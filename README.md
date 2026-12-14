@@ -68,7 +68,7 @@ npm run assets:check
 | `doctor` | Read-only local Node 22+, dependency resolution and lockfile drift checks. No env values, network, installs or repairs. |
 | `check` | ESLint, Next route type generation and TypeScript. |
 | `test` | All deterministic unit/integration tests, including access, uploads, media processing and retained Worker safeguards. |
-| `test:e2e` | Starts its own loopback Next server and fixture-only database, then runs CMS and public playback/navigation browser acceptance. Requires installed Playwright Chromium and FFmpeg. |
+| `test:e2e` | Starts its own loopback Next server and fixture-only database, then checks the CMS, mobile swiping from the WebGL hero into the gallery, playback and navigation. Requires installed Playwright Chromium and FFmpeg. |
 | `verify` | `check`, all unit/integration tests and `build:offline`. Browser tests remain a separate command. |
 
 `build:offline` uses sanitized dummy configuration and Webpack, disables telemetry,

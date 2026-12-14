@@ -33,6 +33,27 @@ async function context(options) {
 }
 
 try {
+  // Reduced motion removes the canvas, and programmatic scrolling bypasses touch chaining.
+  const animated = await context({ ...devices["Pixel 7"], reducedMotion: "no-preference" });
+  const hero = await animated.newPage();
+  hero.on("pageerror", error => errors.push(error.message));
+  await hero.goto(base);
+  await hero.locator(".webgl-viewport canvas").waitFor();
+  const firstCard = hero.locator("#portfolio-gallery article").first();
+  assert(await firstCard.evaluate(card => card.getBoundingClientRect().top >= innerHeight));
+  const session = await animated.newCDPSession(hero);
+  const { width, height } = hero.viewportSize();
+  for (let step = 0; step <= 12; step++) {
+    await session.send("Input.dispatchTouchEvent", {
+      type: step === 0 ? "touchStart" : "touchMove",
+      touchPoints: [{ x: width / 2, y: height * (0.8 - step * 0.05) }],
+    });
+  }
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await hero.waitForFunction(() => document.querySelector("#portfolio-gallery article").getBoundingClientRect().top < innerHeight, null, { timeout: 5000 });
+  await animated.close();
+  console.log("PASS mobile hero swipe reached the gallery.");
+
   const mobile = await context(devices["Pixel 7"]);
   const page = await mobile.newPage();
   page.on("pageerror", error => errors.push(error.message));

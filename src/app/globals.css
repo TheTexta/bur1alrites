@@ -74,13 +74,8 @@
 	position: fixed !important;
 	inset: 0;
 	contain: layout size paint;
-}
-
-@media (min-width: 768px) {
-	.webgl-viewport {
-		/* Let wheel input over the fixed canvas reach the document scroller. */
-		overscroll-behavior-y: auto;
-	}
+	/* Let swipes and wheel input over the fixed hero scroll the page. */
+	overscroll-behavior-y: auto;
 }
 
 @media (max-width: 767px) {
