@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import type { AdminGalleryItem, GalleryStatus } from "@/lib/gallery";
-import { Action, Field, Notice } from "@/lib/shared-cms/react";
+import { Action, Field, Notice, Select } from "@/lib/shared-cms/react";
 import { AdminVideoPreview } from "./admin-video-preview";
 
 export type EditableField = "title" | "client" | "type" | "year";
@@ -67,14 +67,14 @@ export function GalleryItemEditor({
             <input required disabled={busy} value={item[key]} onChange={event => onChange(key, event.target.value)} />
           </Field>)}
           <Field label="Visibility" hint={visibilityEditable ? "Archived clips stay public by direct link." : "Refresh the gallery to check progress."}>
-            {visibilityEditable ? <select disabled={busy} value={item.status} onChange={event => onChange("status", event.target.value)}>
+            {visibilityEditable ? binding => <Select {...binding} disabled={busy} value={item.status} onChange={event => onChange("status", event.target.value)}>
               <option value="published">Published — in gallery</option>
               <option value="archived">Archived — direct link only</option>
-            </select> : <input disabled readOnly value={savedStatus === "processing" ? "Preparing playback" : "Processing failed"} />}
+            </Select> : <input disabled readOnly value={savedStatus === "processing" ? "Preparing playback" : "Processing failed"} />}
           </Field>
         </div>
         <div className="cms-actions">
-          <Action type="submit" tone="primary" disabled={!dirty || !valid || busy}>{feedback?.kind === "saving" ? "Saving…" : "Save changes"}</Action>
+          <Action type="submit" tone="primary" disabled={!dirty || !valid || busy} loading={feedback?.kind === "saving"} loadingLabel="Saving…">Save changes</Action>
           {dirty ? <Action disabled={busy} onClick={onReset}>Discard edits</Action> : null}
           {dirty ? <span className="cms-note">Unsaved</span> : null}
         </div>

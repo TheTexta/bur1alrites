@@ -38,6 +38,9 @@
 .cms .clip-picker input::file-selector-button { font: inherit; color: var(--cms-ink); background: var(--cms-canvas); border: 1px solid currentColor; border-radius: 0; padding: .5rem .75rem; margin-right: .75rem; cursor: pointer; }
 .cms .clip-upload-details { display: grid; gap: 1rem; }
 .cms .clip-transfer { grid-column: 1 / -1; display: grid; gap: 1rem; }
+.cms .clip-upload-action-label { display: grid; grid-template-columns: minmax(0, auto); }
+.cms .clip-upload-action-label > span { grid-area: 1 / 1; }
+.cms .clip-upload-action-reserve { visibility: hidden; }
 .cms .clip-local-preview { display: block; width: 100%; max-height: 24rem; background: #000; }
 .cms .clip-file-details { margin-block: 1rem; }
 .cms .clip-poster-note { margin-top: -.5rem; }

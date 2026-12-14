@@ -64,6 +64,7 @@ try {
   }
   assert(ready, "Offline Next server did not become ready.");
   await run("scripts/test-cms-browser.mjs");
+  await run("scripts/test-cms-adoption-browser.mjs");
   await run("scripts/test-public-browser.mjs");
 } finally {
   if (!stopped) {

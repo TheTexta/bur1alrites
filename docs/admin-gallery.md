@@ -239,6 +239,38 @@ mobile overflow, sign-in and browser runtime errors.
 This is not live Supabase/R2/CORS/worker or production-membership acceptance.
 No migrations, grants, production writes, deployment or real uploads are exercised.
 
+### Consumer controls on CMS 1.4.0
+
+The pinned client remains unchanged. Editable Visibility uses a bound shared
+Select; processing/failed records retain their disabled, read-only progress field
+and distinct hint. Save changes reserves its pending label through Action.
+
+Sign-in has a synchronous submit latch as well as disabled inputs. Its existing
+manual `Checking...` presentation retains ArrowRight in both states; Action's
+string-only loading label would hide that persistent arrow. The form and action
+expose busy state without changing the existing membership check, unauthorized
+sign-out or destination handling.
+
+The upload Action uses its actual pending stage, not a generic saving label.
+An aria-hidden, invisible copy of its longest label reserves intrinsic text width,
+including during reading and same-session confirmation retry. This is a local
+label layout, not a fixed pixel width or a replacement transfer state machine.
+The wider reserved action can place Open gallery on the next line on narrow
+screens; both actions remain reachable. Source/Transfer details, fieldset locks,
+the signed session and confirmation retry protocol are unchanged.
+
+`npm run test:e2e` also runs `scripts/test-cms-adoption-browser.mjs` after the
+existing CMS fixtures. Its 12 integration cases cover same-task sign-in submits,
+rejected/unauthorized/successful local Auth, persistent arrow and destination,
+Visibility labeling/native keyboard/read-only branches, eight width/theme save
+cases, and all upload labels with a long synthetic source name. The upload case
+asserts one preparation, one source transfer and four confirmations using one
+session (three failed automatic attempts, then an explicit retry).
+Artifacts include `cms-adoption-results.json`. All browser operations are local
+fixtures; this does not establish screen-reader, physical-device or live-provider
+acceptance. The standalone `test:cms` command remains the existing CMS harness;
+use `test:e2e` for the additional adoption regressions.
+
 ### Local acceptance — 2026-12-12
 
 - `npm test`: 249 tests passed across 27 files.

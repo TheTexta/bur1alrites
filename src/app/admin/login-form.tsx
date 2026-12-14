@@ -2,7 +2,7 @@
 
 import { ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { requestAdminJson } from "./dashboard/admin-api";
@@ -14,6 +14,7 @@ export function LoginForm({ destination, initialMessage }: { destination: string
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState(initialMessage);
   const [pending, setPending] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -25,6 +26,8 @@ export function LoginForm({ destination, initialMessage }: { destination: string
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setPending(true);
     setMessage("");
 
@@ -43,12 +46,13 @@ export function LoginForm({ destination, initialMessage }: { destination: string
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Unable to sign in.");
     } finally {
+      submitting.current = false;
       setPending(false);
     }
   }
 
   return (
-    <form onSubmit={submit} className="cms-stack">
+    <form onSubmit={submit} className="cms-stack" aria-busy={pending}>
       <Field label="Email">
         <input
           id="admin-email"
@@ -76,6 +80,8 @@ export function LoginForm({ destination, initialMessage }: { destination: string
         type="submit"
         tone="primary"
         disabled={pending}
+        aria-busy={pending}
+        aria-disabled={pending}
       >
         {pending ? "Checking..." : "Continue"}
         <ArrowRight aria-hidden="true" size={18} />

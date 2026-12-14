@@ -12,6 +12,7 @@ type VideoMetadata = { width: number; height: number; duration: number };
 type UploadState = "idle" | "reading" | "preparing" | "uploading" | "confirming" | "success" | "error";
 type PreparedUpload = { session: string; partSize: number; partCount: number };
 const busyStates: UploadState[] = ["reading", "preparing", "uploading", "confirming"];
+const refreshingLabel = "Refreshing gallery…";
 
 function slugify(value: string) {
   return value.toLowerCase().replace(/\.[^.]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -238,7 +239,18 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
           {transferName ? <Transfer name={transferName} stage={stage} percent={state === "uploading" ? percent : undefined} detail={message || (metadata ? "Source checked locally. Complete the gallery details, then upload." : "Checking source dimensions…")} /> : null}
           {state === "error" ? <Notice error>{pendingUpload ? "Confirmation is uncertain. Only retry confirmation with the same session below." : message}</Notice> : null}
           <div className="cms-actions">
-            <Action type="submit" tone="primary" disabled={busy || !metadata || state === "success"}>{refreshing ? "Refreshing gallery…" : busy ? state === "confirming" ? "Confirming…" : state === "reading" ? "Reading source…" : "Uploading…" : pendingUpload ? "Retry confirmation" : "Upload source"}</Action>
+            <Action
+              type="submit"
+              tone="primary"
+              disabled={busy || !metadata || state === "success"}
+              loading={busy}
+              loadingLabel={refreshing ? refreshingLabel : state === "confirming" ? "Confirming…" : state === "reading" ? "Reading source…" : "Uploading…"}
+            >
+              <span className="clip-upload-action-label">
+                <span>{pendingUpload ? "Retry confirmation" : "Upload source"}</span>
+                <span className="clip-upload-action-reserve" aria-hidden="true">{refreshingLabel}</span>
+              </span>
+            </Action>
             {state === "success" ? <Action disabled={refreshing} onClick={onViewGallery}>Open gallery</Action> : null}
           </div>
         </div>
