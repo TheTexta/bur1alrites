@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 
 const base = process.env.CMS_TEST_BASE_URL;
-const artifacts = process.env.CMS_BROWSER_ARTIFACTS;
+const artifacts = process.env.CMS_BROWSER_RUN_ARTIFACTS;
+const mediaDirectory = process.env.CMS_BROWSER_MEDIA_FIXTURES;
 assert(base && ["127.0.0.1", "localhost"].includes(new URL(base).hostname));
-assert(artifacts, "Run through npm run test:e2e.");
+assert(artifacts && mediaDirectory, "Run through npm run test:e2e.");
 const browser = await chromium.launch({ headless: true });
 const results = { cases: [], errors: [], unexpected: [] };
 const session = {
@@ -39,7 +40,7 @@ async function context(authenticated = true) {
 async function fallback(route) {
   const url = new URL(route.request().url());
   if (url.hostname === "cms-media.invalid" && url.pathname.endsWith(".jpg")) {
-    return route.fulfill({ contentType: "image/jpeg", body: await readFile(join(artifacts, "poster.jpg")) });
+    return route.fulfill({ contentType: "image/jpeg", body: await readFile(join(mediaDirectory, "poster.jpg")) });
   }
   if (url.origin === base) return route.continue();
   if (url.hostname === "va.vercel-scripts.com") return route.fulfill({ contentType: "application/javascript", body: "" });
@@ -254,7 +255,7 @@ try {
   await page.locator("#clip-client").fill("Synthetic fixture client");
   await page.evaluate(() => { window.fixtureHoldMetadata = true; window.fixtureFileNode = document.querySelector("#clip-file"); });
   const filename = "synthetic-archival-master-with-a-very-long-filename-for-responsive-controls.mp4";
-  await page.locator("#clip-file").setInputFiles({ name: filename, mimeType: "video/mp4", buffer: await readFile(join(artifacts, "fixture.mp4")) });
+  await page.locator("#clip-file").setInputFiles({ name: filename, mimeType: "video/mp4", buffer: await readFile(join(mediaDirectory, "fixture.mp4")) });
   await phase("Reading source…");
   await page.waitForFunction(() => typeof window.fixtureReleaseMetadata === "function");
   await page.evaluate(() => { window.fixtureHoldMetadata = false; window.fixtureReleaseMetadata(); });
