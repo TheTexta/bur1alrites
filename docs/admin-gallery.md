@@ -228,8 +228,9 @@ npm run dev -- --webpack --hostname 127.0.0.1 --port 4313
 
 In another terminal run `npm run test:cms`. The script refuses non-loopback targets,
 mocks every admin/media operation and blocks other outbound browser requests.
-Both browser commands retain screenshots in a temporary directory
-(`CMS_BROWSER_ARTIFACTS` can choose the output directory). Synthetic
+Both browser commands print the path to a new directory for each run's
+screenshots and diagnostics. Set `CMS_BROWSER_ARTIFACTS` to choose the parent
+directory; otherwise they use the system temporary directory. Synthetic
 video/poster/HLS files are generated separately and cleaned up when no longer
 needed, including after failures or interruptions. Coverage:
 load/save/order errors, drag and keyboard order/focus, saved visibility and archive

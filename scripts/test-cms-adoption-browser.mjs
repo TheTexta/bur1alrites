@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 
 const base = process.env.CMS_TEST_BASE_URL;
-const artifacts = process.env.CMS_BROWSER_ARTIFACTS;
+const artifacts = process.env.CMS_BROWSER_RUN_ARTIFACTS;
 const mediaDirectory = process.env.CMS_BROWSER_MEDIA_FIXTURES;
 assert(base && ["127.0.0.1", "localhost"].includes(new URL(base).hostname));
 assert(artifacts && mediaDirectory, "Run through npm run test:e2e.");

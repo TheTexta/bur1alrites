@@ -1,19 +1,32 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { constants, tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
+export async function createBrowserArtifacts(suite) {
+  const outputRoot = process.env.CMS_BROWSER_ARTIFACTS || tmpdir();
+  await mkdir(outputRoot, { recursive: true });
+  return mkdtemp(join(outputRoot, `bur1alrites-${suite}-`));
+}
+
+export function onBrowserInterrupt(cancel) {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"].filter(signal => signal in constants.signals);
+  const interrupt = signal => {
+    process.exitCode = 128 + constants.signals[signal];
+    cancel(signal);
+  };
+  for (const signal of signals) process.on(signal, interrupt);
+  return () => {
+    for (const signal of signals) process.off(signal, interrupt);
+  };
+}
 
 export async function withMediaFixtures(runWithFixtures) {
   let scratch;
   let encoder;
-  const interrupt = signal => {
-    process.exitCode = signal === "SIGINT" ? 130 : 143;
-    encoder?.kill("SIGKILL");
-  };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
+  const stopListening = onBrowserInterrupt(() => encoder?.kill("SIGKILL"));
   try {
     scratch = await mkdtemp(join(tmpdir(), "bur1alrites-cms-media-"));
     const source = join(scratch, "fixture.mp4");
@@ -33,7 +46,6 @@ export async function withMediaFixtures(runWithFixtures) {
     return await runWithFixtures(scratch);
   } finally {
     if (scratch) await rm(scratch, { recursive: true, force: true });
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", interrupt);
+    stopListening();
   }
 }

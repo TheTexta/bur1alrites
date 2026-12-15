@@ -1,16 +1,15 @@
 // Offline, fixture-only browser acceptance. Requires a local Next server using
 // the dummy configuration documented in docs/admin-gallery.md, plus FFmpeg.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
-import { withMediaFixtures } from "./lib/cms-browser-fixtures.mjs";
+import { createBrowserArtifacts, withMediaFixtures } from "./lib/cms-browser-fixtures.mjs";
 
 const base = process.env.CMS_TEST_BASE_URL || "http://127.0.0.1:4313";
 assert(["127.0.0.1", "localhost"].includes(new URL(base).hostname), "Browser tests only accept a loopback server.");
-const artifacts = process.env.CMS_BROWSER_ARTIFACTS || await mkdtemp(join(tmpdir(), "bur1alrites-cms-"));
-await mkdir(artifacts, { recursive: true });
+const artifacts = process.env.CMS_BROWSER_RUN_ARTIFACTS || await createBrowserArtifacts("cms");
+console.log(`Artifacts: ${artifacts}`);
 
 // Standalone runs can discard the scratch directory before launching Playwright.
 async function readMediaFixtures(directory) {
@@ -351,7 +350,7 @@ try {
   await page.screenshot({ path: join(artifacts, "login-mobile.png"), fullPage: true });
   assert.equal(errors.length, 0, errors.join("\n"));
   assert.deepEqual(unexpected, [], `Blocked unexpected external requests: ${unexpected.join(", ")}`);
-  console.log(`PASS admin sign-in, themes, mobile layout and browser errors\nArtifacts: ${artifacts}`);
+  console.log("PASS admin sign-in, themes, mobile layout and browser errors");
 } finally {
   await browser.close();
 }

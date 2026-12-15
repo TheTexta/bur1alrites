@@ -2,15 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { withMediaFixtures } from "./lib/cms-browser-fixtures.mjs";
+import { createBrowserArtifacts, onBrowserInterrupt, withMediaFixtures } from "./lib/cms-browser-fixtures.mjs";
 import { offlineEnvironment, nextBinary } from "./lib/offline-environment.mjs";
 
 const env = offlineEnvironment();
-const artifacts = process.env.CMS_BROWSER_ARTIFACTS || await mkdtemp(join(tmpdir(), "bur1alrites-e2e-"));
+const artifacts = await createBrowserArtifacts("e2e");
 const items = ["alpha", "gamma"].map((slug, index) => ({
   slug, extension: "mp4", width: 320, height: 180,
   title: index ? "Gamma" : "Alpha", client: "Fixture client", type: "clip", year: "2026",
@@ -40,7 +37,7 @@ Object.assign(env, {
   SUPABASE_SERVICE_ROLE_KEY: "offline-service-key",
   NEXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
   CMS_TEST_BASE_URL: `http://127.0.0.1:${port}`,
-  CMS_BROWSER_ARTIFACTS: artifacts,
+  CMS_BROWSER_RUN_ARTIFACTS: artifacts,
 });
 const server = spawn(process.execPath, [nextBinary, "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(port)], {
   stdio: "inherit", env,
@@ -49,12 +46,7 @@ let stopped = false;
 server.on("exit", () => { stopped = true; });
 server.on("error", error => { console.error(error.message); stopped = true; });
 let browserTest;
-const interrupt = signal => {
-  process.exitCode = signal === "SIGINT" ? 130 : 143;
-  browserTest?.kill(signal);
-};
-process.on("SIGINT", interrupt);
-process.on("SIGTERM", interrupt);
+const stopListening = onBrowserInterrupt(signal => browserTest?.kill(signal));
 
 async function run(script) {
   if (process.exitCode) return;
@@ -89,7 +81,6 @@ try {
     })]);
   }
   await new Promise(resolve => fixture.close(resolve));
-  process.off("SIGINT", interrupt);
-  process.off("SIGTERM", interrupt);
+  stopListening();
   console.log(`Fixture artifacts: ${artifacts}`);
 }

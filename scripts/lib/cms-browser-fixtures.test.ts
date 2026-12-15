@@ -62,7 +62,9 @@ else process.exit(23);
     expect(await readdir(scratch)).toEqual([]);
   });
 
-  it("cleans only the interrupted run while another encode is active", async () => {
+  it.each([["SIGTERM", 143], ["SIGHUP", 129]] as const)("isolates runs and cleans up after %s", async (signal, exitCode) => {
+    const existing = join(artifacts, "gallery-desktop-light.png");
+    await writeFile(existing, "prior screenshot");
     const first = run("first", true);
     const second = run("second", true);
     try {
@@ -74,10 +76,13 @@ else process.exit(23);
       await expect(readFile(firstOutput)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await readFile(secondOutput, "utf8")).toBe("partial fixture");
 
-      second.child.kill("SIGTERM");
-      expect((await second.exit)[0]).toBe(143);
+      second.child.kill(signal);
+      expect((await second.exit)[0]).toBe(exitCode);
       expect(await readdir(scratch)).toEqual([]);
-      expect(await readdir(artifacts)).toEqual([]);
+      expect(await readFile(existing, "utf8")).toBe("prior screenshot");
+      const runDirectories = (await readdir(artifacts, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory() && entry.name.startsWith("bur1alrites-cms-"));
+      expect(runDirectories).toHaveLength(2);
     } finally {
       first.child.kill("SIGTERM");
       second.child.kill("SIGTERM");
