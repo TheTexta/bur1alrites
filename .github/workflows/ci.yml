@@ -13,7 +13,8 @@ concurrency:
 
 jobs:
   offline:
-    runs-on: ubuntu-latest
+    # Use the supported 24.04 image for Playwright and FFmpeg provisioning.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

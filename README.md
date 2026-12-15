@@ -77,7 +77,7 @@ them. Run it and `test:e2e` in a clean checkout/worktree with dependencies alrea
 available. Neither command installs packages, deploys, uses production credentials
 or mutates shared services. Builds/dev servers write local `.next` output and need
 adequate disk space; they are not a network sandbox. CI runs both `verify` and
-fixture browser tests without production secrets.
+fixture browser tests on GitHub-hosted Ubuntu 24.04 without production secrets.
 
 The public gallery reads published items and their descriptions in a single
 uncached query, so edits, withdrawals and worker publications are visible on
