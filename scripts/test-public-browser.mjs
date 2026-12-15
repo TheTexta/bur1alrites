@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { chromium, devices } from "playwright";
 
 const base = process.env.CMS_TEST_BASE_URL;
-const artifacts = process.env.CMS_BROWSER_ARTIFACTS;
+const mediaDirectory = process.env.CMS_BROWSER_MEDIA_FIXTURES;
 assert(base && ["127.0.0.1", "localhost"].includes(new URL(base).hostname), "Public tests require the local fixture runner.");
-assert(artifacts, "Run test:e2e to generate local fixtures first.");
+assert(mediaDirectory, "Run test:e2e to generate local fixtures first.");
 const browser = await chromium.launch({ headless: true });
 const unexpected = [];
 const errors = [];
@@ -22,7 +22,7 @@ async function context(options) {
       else if (url.pathname.endsWith(".m3u8")) { name = "playback.m3u8"; contentType = "application/vnd.apple.mpegurl"; }
       else if (/\/playback\d+\.ts$/.test(url.pathname)) { name = url.pathname.split("/").pop(); contentType = "video/mp2t"; }
       if (name) return route.fulfill({
-        contentType, body: await readFile(join(artifacts, name)), headers: { "access-control-allow-origin": "*" },
+        contentType, body: await readFile(join(mediaDirectory, name)), headers: { "access-control-allow-origin": "*" },
       });
     }
     if (url.hostname === "va.vercel-scripts.com") return route.fulfill({ contentType: "application/javascript", body: "" });

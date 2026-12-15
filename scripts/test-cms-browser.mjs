@@ -1,20 +1,33 @@
 // Offline, fixture-only browser acceptance. Requires a local Next server using
 // the dummy configuration documented in docs/admin-gallery.md, plus FFmpeg.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { withMediaFixtures } from "./lib/cms-browser-fixtures.mjs";
 
 const base = process.env.CMS_TEST_BASE_URL || "http://127.0.0.1:4313";
 assert(["127.0.0.1", "localhost"].includes(new URL(base).hostname), "Browser tests only accept a loopback server.");
 const artifacts = process.env.CMS_BROWSER_ARTIFACTS || await mkdtemp(join(tmpdir(), "bur1alrites-cms-"));
 await mkdir(artifacts, { recursive: true });
-const source = join(artifacts, "fixture.mp4");
-execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", source]);
-execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", source, "-c", "copy", "-hls_time", "1", "-hls_playlist_type", "vod", join(artifacts, "playback.m3u8")]);
-execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", source, "-frames:v", "1", join(artifacts, "poster.jpg")]);
+
+// Standalone runs can discard the scratch directory before launching Playwright.
+async function readMediaFixtures(directory) {
+  const filenames = await readdir(directory);
+  return new Map(await Promise.all(filenames.map(async name => [name, await readFile(join(directory, name))])));
+}
+
+const mediaDirectory = process.env.CMS_BROWSER_MEDIA_FIXTURES;
+const mediaFixtures = mediaDirectory
+  ? await readMediaFixtures(mediaDirectory)
+  : await withMediaFixtures(readMediaFixtures);
+if (process.exitCode) process.exit();
+const fixtureFile = name => {
+  const file = mediaFixtures.get(name);
+  assert(file, `Missing media fixture: ${name}`);
+  return file;
+};
 
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
@@ -142,9 +155,9 @@ await context.route("**/*", async route => {
     return route.fulfill({ status: 200, headers: { ETag: '"fixture-part"' } });
   }
   if (url.hostname === "cms-media.invalid") {
-    if (url.pathname.endsWith(".jpg")) return route.fulfill({ contentType: "image/jpeg", body: await readFile(join(artifacts, "poster.jpg")) });
-    if (url.pathname.endsWith(".m3u8")) return route.fulfill({ contentType: "application/vnd.apple.mpegurl", body: await readFile(join(artifacts, "playback.m3u8")), headers: { "access-control-allow-origin": "*" } });
-    if (/\/playback\d+\.ts$/.test(url.pathname)) return route.fulfill({ contentType: "video/mp2t", body: await readFile(join(artifacts, url.pathname.split("/").pop())), headers: { "access-control-allow-origin": "*" } });
+    if (url.pathname.endsWith(".jpg")) return route.fulfill({ contentType: "image/jpeg", body: fixtureFile("poster.jpg") });
+    if (url.pathname.endsWith(".m3u8")) return route.fulfill({ contentType: "application/vnd.apple.mpegurl", body: fixtureFile("playback.m3u8"), headers: { "access-control-allow-origin": "*" } });
+    if (/\/playback\d+\.ts$/.test(url.pathname)) return route.fulfill({ contentType: "video/mp2t", body: fixtureFile(url.pathname.split("/").pop()), headers: { "access-control-allow-origin": "*" } });
     throw new Error(`Unexpected fixture media path: ${url.pathname}`);
   }
   if (url.origin === base) return route.continue();
@@ -296,7 +309,7 @@ try {
   await clickHeader("Add clip");
   await page.locator("#clip-file").setInputFiles({ name: "not-a-video.txt", mimeType: "text/plain", buffer: Buffer.from("fixture") });
   await page.getByRole("alert").filter({ hasText: "Choose a MOV or MP4" }).waitFor();
-  await page.locator("#clip-file").setInputFiles(source);
+  await page.locator("#clip-file").setInputFiles({ name: "fixture.mp4", mimeType: "video/mp4", buffer: fixtureFile("fixture.mp4") });
   await page.getByRole("button", { name: "Upload source", exact: true }).waitFor();
   await check(() => !document.querySelector('.clip-transfer button[type="submit"]')?.disabled, "local metadata and source preview prepare upload");
   await page.locator("#clip-client").fill("Fixture client");

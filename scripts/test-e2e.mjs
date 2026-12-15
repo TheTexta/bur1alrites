@@ -6,10 +6,11 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { withMediaFixtures } from "./lib/cms-browser-fixtures.mjs";
 import { offlineEnvironment, nextBinary } from "./lib/offline-environment.mjs";
 
 const env = offlineEnvironment();
-const artifacts = await mkdtemp(join(tmpdir(), "bur1alrites-e2e-"));
+const artifacts = process.env.CMS_BROWSER_ARTIFACTS || await mkdtemp(join(tmpdir(), "bur1alrites-e2e-"));
 const items = ["alpha", "gamma"].map((slug, index) => ({
   slug, extension: "mp4", width: 320, height: 180,
   title: index ? "Gamma" : "Alpha", client: "Fixture client", type: "clip", year: "2026",
@@ -47,25 +48,39 @@ const server = spawn(process.execPath, [nextBinary, "dev", "--webpack", "--hostn
 let stopped = false;
 server.on("exit", () => { stopped = true; });
 server.on("error", error => { console.error(error.message); stopped = true; });
+let browserTest;
+const interrupt = signal => {
+  process.exitCode = signal === "SIGINT" ? 130 : 143;
+  browserTest?.kill(signal);
+};
+process.on("SIGINT", interrupt);
+process.on("SIGTERM", interrupt);
 
 async function run(script) {
-  const child = spawn(process.execPath, [script], { stdio: "inherit", env });
-  const [code] = await once(child, "exit");
-  assert.equal(code, 0, `${script} failed`);
+  if (process.exitCode) return;
+  browserTest = spawn(process.execPath, [script], { stdio: "inherit", env });
+  const [code] = await once(browserTest, "exit");
+  browserTest = undefined;
+  if (!process.exitCode) assert.equal(code, 0, `${script} failed`);
 }
 try {
   let ready = false;
-  for (let attempt = 0; attempt < 120 && !stopped; attempt++) {
+  for (let attempt = 0; attempt < 120 && !stopped && !process.exitCode; attempt++) {
     try {
       const response = await fetch(`${env.CMS_TEST_BASE_URL}/admin`, { signal: AbortSignal.timeout(2_000) });
       if (response.ok) { ready = true; break; }
     } catch { /* The local compiler may still be starting. */ }
     await delay(500);
   }
-  assert(ready, "Offline Next server did not become ready.");
-  await run("scripts/test-cms-browser.mjs");
-  await run("scripts/test-cms-adoption-browser.mjs");
-  await run("scripts/test-public-browser.mjs");
+  if (!process.exitCode) {
+    assert(ready, "Offline Next server did not become ready.");
+    await withMediaFixtures(async directory => {
+      env.CMS_BROWSER_MEDIA_FIXTURES = directory;
+      await run("scripts/test-cms-browser.mjs");
+      await run("scripts/test-cms-adoption-browser.mjs");
+      await run("scripts/test-public-browser.mjs");
+    });
+  }
 } finally {
   if (!stopped) {
     server.kill("SIGTERM");
@@ -74,5 +89,7 @@ try {
     })]);
   }
   await new Promise(resolve => fixture.close(resolve));
+  process.off("SIGINT", interrupt);
+  process.off("SIGTERM", interrupt);
   console.log(`Fixture artifacts: ${artifacts}`);
 }
