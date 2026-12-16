@@ -295,6 +295,9 @@ try {
   assert.deepEqual(results.unexpected, []);
   console.log(`PASS ${results.cases.length} CMS adoption cases: login guard/outcomes, bound select, stable pending actions and same-session upload retry.`);
 } finally {
-  await writeFile(join(artifacts, "cms-adoption-results.json"), JSON.stringify(results, null, 2) + "\n");
-  await browser.close();
+  try {
+    await writeFile(join(artifacts, "cms-adoption-results.json"), JSON.stringify(results, null, 2) + "\n");
+  } finally {
+    await browser.close();
+  }
 }

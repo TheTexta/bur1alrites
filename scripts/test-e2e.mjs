@@ -24,29 +24,14 @@ const fixture = createServer((request, response) => {
   response.writeHead(200, { "content-type": "application/json" });
   response.end(JSON.stringify(items.map(item => Object.fromEntries(columns.map(column => [column, item[column]])))));
 });
-fixture.listen(0, "127.0.0.1");
-await once(fixture, "listening");
-const fixturePort = fixture.address().port;
-const reservation = createServer();
-reservation.listen(0, "127.0.0.1");
-await once(reservation, "listening");
-const port = reservation.address().port;
-await new Promise(resolve => reservation.close(resolve));
-Object.assign(env, {
-  NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${fixturePort}`,
-  SUPABASE_SERVICE_ROLE_KEY: "offline-service-key",
-  NEXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
-  CMS_TEST_BASE_URL: `http://127.0.0.1:${port}`,
-  CMS_BROWSER_RUN_ARTIFACTS: artifacts,
-});
-const server = spawn(process.execPath, [nextBinary, "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(port)], {
-  stdio: "inherit", env,
-});
+let server;
 let stopped = false;
-server.on("exit", () => { stopped = true; });
-server.on("error", error => { console.error(error.message); stopped = true; });
 let browserTest;
-const stopListening = onBrowserInterrupt(signal => browserTest?.kill(signal));
+let stopListening;
+
+function closeHttpServer(httpServer) {
+  return new Promise(resolve => httpServer.close(resolve));
+}
 
 async function run(script) {
   if (process.exitCode) return;
@@ -56,6 +41,32 @@ async function run(script) {
   if (!process.exitCode) assert.equal(code, 0, `${script} failed`);
 }
 try {
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const fixturePort = fixture.address().port;
+  const reservation = createServer();
+  let port;
+  try {
+    reservation.listen(0, "127.0.0.1");
+    await once(reservation, "listening");
+    port = reservation.address().port;
+  } finally {
+    await closeHttpServer(reservation);
+  }
+  Object.assign(env, {
+    NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${fixturePort}`,
+    SUPABASE_SERVICE_ROLE_KEY: "offline-service-key",
+    NEXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
+    CMS_TEST_BASE_URL: `http://127.0.0.1:${port}`,
+    CMS_BROWSER_RUN_ARTIFACTS: artifacts,
+  });
+  server = spawn(process.execPath, [nextBinary, "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(port)], {
+    stdio: "inherit", env,
+  });
+  server.on("exit", () => { stopped = true; });
+  server.on("error", error => { console.error(error.message); stopped = true; });
+  stopListening = onBrowserInterrupt(signal => browserTest?.kill(signal));
+
   let ready = false;
   for (let attempt = 0; attempt < 120 && !stopped && !process.exitCode; attempt++) {
     try {
@@ -74,13 +85,16 @@ try {
     });
   }
 } finally {
-  if (!stopped) {
-    server.kill("SIGTERM");
-    await Promise.race([once(server, "exit"), delay(5_000).then(() => {
-      if (!stopped) server.kill("SIGKILL");
-    })]);
+  try {
+    if (server && !stopped) {
+      server.kill("SIGTERM");
+      await Promise.race([once(server, "exit"), delay(5_000).then(() => {
+        if (!stopped) server.kill("SIGKILL");
+      })]);
+    }
+  } finally {
+    await closeHttpServer(fixture);
+    stopListening?.();
+    console.log(`Fixture artifacts: ${artifacts}`);
   }
-  await new Promise(resolve => fixture.close(resolve));
-  stopListening();
-  console.log(`Fixture artifacts: ${artifacts}`);
 }
