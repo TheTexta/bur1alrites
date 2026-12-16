@@ -76,8 +76,18 @@ and refuses any Next `.env` files (except `.env.example`) instead of touching
 them. Run it and `test:e2e` in a clean checkout/worktree with dependencies already
 available. Neither command installs packages, deploys, uses production credentials
 or mutates shared services. Builds/dev servers write local `.next` output and need
-adequate disk space; they are not a network sandbox. CI runs both `verify` and
-fixture browser tests without production secrets.
+adequate disk space; they are not a network sandbox.
+
+[Verify](.github/workflows/ci.yml) runs on pushes and pull requests. The `offline`
+job runs `verify` and fixture browser tests with Chromium and FFmpeg, without
+production secrets. Pull requests require `offline` and the separate `Vercel`
+check.
+
+If a push run is missing, GMK Reviews can dispatch `Verify` on `main` with the
+full 40-character commit SHA as `revision`. In `Recovery offline`, check that
+the `Checked out recovery revision` log matches the missed commit. The GitHub
+dispatch is associated with `main`, while the browser fixtures run on the
+supplied revision.
 
 The public gallery reads published items and their descriptions in a single
 uncached query, so edits, withdrawals and worker publications are visible on
