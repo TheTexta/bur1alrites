@@ -3,21 +3,51 @@ name: Verify
 on:
   pull_request:
   push:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit SHA for missed push recovery
+        required: true
+        type: string
+
+run-name: ${{ inputs.revision && format('Recovery {0}', inputs.revision) || '' }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.ref }}
+  group: verify-${{ inputs.revision && format('recovery-{0}', github.run_id) || github.ref }}
   cancel-in-progress: true
 
 jobs:
   offline:
+    # The dispatch check is attached to main, while the job tests the missed SHA.
+    name: ${{ inputs.revision && 'Recovery offline' || 'offline' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Validate recovery request
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_ACTOR_ID" = "368699156" # GMK Reviews
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Verify exact recovery checkout
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          checked_out=$(git rev-parse --verify HEAD)
+          test "$checked_out" = "$REVISION"
+          printf 'Checked out recovery revision %s\n' "$checked_out"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
