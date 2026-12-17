@@ -8,7 +8,12 @@ export function lowestHlsRendition(manifest: string, manifestUrl: string) {
     const bandwidth = Number(lines[index].match(/(?:[:,])BANDWIDTH=(\d+)(?:,|$)/)?.[1]);
     const path = lines[index + 1];
     if (!bandwidth || !path || path.startsWith("#")) continue;
-    const url = new URL(path, manifestUrl);
+    let url: URL;
+    try {
+      url = new URL(path, manifestUrl);
+    } catch {
+      continue;
+    }
     if (url.origin !== new URL(manifestUrl).origin) continue;
     if (!lowest || bandwidth < lowest.bandwidth) lowest = { bandwidth, url: url.href };
   }
