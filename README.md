@@ -58,6 +58,7 @@ For an existing installation, confirm its migrations rather than reapplying them
 npm run doctor
 npm run check
 npm test
+npm run test:coverage
 npm run test:e2e
 npm run verify
 npm run assets:check
@@ -67,9 +68,15 @@ npm run assets:check
 | --- | --- |
 | `doctor` | Read-only local Node 22+, dependency resolution and lockfile drift checks. No env values, network, installs or repairs. |
 | `check` | ESLint, Next route type generation and TypeScript. |
-| `test` | All deterministic unit/integration tests, including access, uploads, media processing and retained Worker safeguards. |
+| `lint:fix` | Apply ESLint's automatic fixes. Pass `-- <path>` to limit the files. |
+| `test` / `test:unit` | All deterministic unit/integration tests, including access, uploads, media processing and retained Worker safeguards. Pass `-- <test path>` to run a subset. |
+| `test:coverage` | Run the same suite with V8 coverage for `src/`. See the terminal summary and `coverage/index.html`. |
 | `test:e2e` | Starts its own loopback Next server and fixture-only database, then checks the CMS, mobile swiping from the WebGL hero into the gallery, playback and navigation. Requires installed Playwright Chromium and FFmpeg. |
 | `verify` | `check`, all unit/integration tests and `build:offline`. Browser tests remain a separate command. |
+
+Lint fails on warnings and uses TypeScript types to catch
+unhandled or misused promises. React JSX callbacks can handle their own async
+errors. Coverage is diagnostic; browser tests cover interactions separately.
 
 `build:offline` uses sanitized dummy configuration and Webpack, disables telemetry,
 and refuses any Next `.env` files (except `.env.example`) instead of touching

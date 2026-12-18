@@ -68,6 +68,50 @@ describe("HLS stream lifetime", () => {
     expect(video.src).toBe("");
   });
 
+  it("cannot overwrite a replacement stream when a cancelled native manifest body finishes late", async () => {
+    const manifestUrl = "https://media.invalid/old/master.m3u8";
+    const replacementUrl = "https://media.invalid/current/master.m3u8";
+    const readingBody = Promise.withResolvers<void>();
+    const manifestBody = Promise.withResolvers<string>();
+    const fetchManifest = vi.fn().mockResolvedValue({
+      ok: true,
+      text: () => {
+        readingBody.resolve();
+        return manifestBody.promise;
+      },
+    });
+    vi.stubGlobal("fetch", fetchManifest);
+
+    const video = new Video();
+    video.canPlayType.mockReturnValue("maybe");
+    const abort = new AbortController();
+    const pending = attachHlsStream(asVideo(video), manifestUrl, {
+      preferNative: true, lowBandwidth: true, signal: abort.signal,
+    });
+    await readingBody.promise;
+    expect(fetchManifest).toHaveBeenCalledWith(manifestUrl, { signal: abort.signal });
+
+    abort.abort();
+    const current = await attachHlsStream(asVideo(video), replacementUrl, { preferNative: true });
+    manifestBody.resolve("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1250000\n540p/index.m3u8\n");
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(video.src).toBe(replacementUrl);
+    expect(video.load).not.toHaveBeenCalled();
+    current.destroy();
+  });
+
+  it("rejects a failed native mobile manifest fetch without attaching a stream", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
+    const video = new Video();
+    video.canPlayType.mockReturnValue("maybe");
+
+    await expect(attachHlsStream(asVideo(video), "https://media.invalid/hero/master.m3u8", {
+      preferNative: true, lowBandwidth: true,
+    })).rejects.toThrow("Could not load the mobile HLS manifest");
+    expect(video.src).toBe("");
+    expect(state.players).toHaveLength(0);
+  });
+
   it("reports fatal HLS errors, but leaves nonfatal recovery to HLS.js", async () => {
     const onFatalError = vi.fn();
     const stream = await attachHlsStream(asVideo(new Video()), "a.m3u8", { onFatalError, preview: true });
