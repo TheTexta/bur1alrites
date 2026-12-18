@@ -80,8 +80,8 @@ adequate disk space; they are not a network sandbox.
 
 [Verify](.github/workflows/ci.yml) runs on pushes and pull requests. The `offline`
 job runs `verify` and fixture browser tests with Chromium and FFmpeg, without
-production secrets. Pull requests require `offline` and the separate `Vercel`
-check.
+production secrets. Pull requests to `main` require `offline`, `Vercel`,
+`Repair policy` and `Repair release`.
 
 If a push run is missing, GMK Reviews can dispatch `Verify` on `main` with the
 full 40-character commit SHA as `revision`. In `Recovery offline`, check that
