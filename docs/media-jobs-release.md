@@ -119,6 +119,71 @@ compatibility is a rollback property, not the preferred enablement sequence.
    later can reuse manifests and acknowledge the retained identities. Reconcile
    any uncertain promotion/enqueue/session expiry before manual intervention.
 
+## Graphile cutover
+
+`202612210001_gallery_graphile.sql` is an additive, default-off migration after
+`202612120005`. Apply it transactionally as the owning database role after
+checking the shared migration ledger. Keep `HLS_JOBS_ENABLED=true` on the
+application producer after cutover. The database switch chooses where its
+existing promotion-verified enqueue goes. Upload verification, staging
+recovery, source key, poster, manifest and slug stay under the gallery flow.
+
+1. Install the reviewed Graphile Worker schema in the same Postgres database as
+   `public.gallery_items`. Check that the gallery function owner can enqueue
+   through `graphile_worker.add_job`; the gallery HTTP client needs no Graphile
+   credentials. Verify exact service-role grants on
+   `public.start_graphile_gallery(bigint, uuid)` and
+   `public.finish_graphile_gallery(bigint, uuid, boolean, boolean)`.
+2. Pause upload finalization and drain the legacy queue with its sole worker;
+   verify `gallery_processing_queue_stats()` reports zero depth. Stop the legacy
+   worker and confirm both the process and its FFmpeg children have exited.
+   Include scan-only and ad hoc encoders in this stop.
+3. As the migration owner, execute
+   `select bur1alrites_private.set_gallery_graphile_enabled(true);`. It refuses
+   to enable while the legacy queue has unfinished work. Start the reviewed sole
+   Graphile encoder before resuming uploads. Verify with an approved real clip
+   that the job goes to `dextery-heavy`, outputs are written in the existing
+   order, and the clip publishes and plays.
+
+`dextery_gallery` receives `{id: gallery_id}` and has five Graphile attempts.
+Graphile owns execution, retry timing and mutual exclusion. On each invocation,
+send its gallery ID and a fresh UUID to `start_graphile_gallery`; start returns
+zero rows for stale messages or the same row shape as the legacy claim RPC
+(including `lease_token`, which now carries the attempt token with no expiry).
+After successful output or a failure, call `finish_graphile_gallery` with that
+token, reporting whether an error is terminal. It returns false for stale
+outcomes. The RPC publishes on success, leaves retrying clips processing, and
+marks terminal failures failed. Archived items remain archived; skip encoding
+if the start row is archived. The processor must leave catalogue status writes
+to the finish RPC. A reconciliation scan must use
+`gallery_processing_scan_exclusions()` and exclude queued, running and
+terminally failed Graphile clips. This token fences SQL outcomes; use one
+encoder to protect stable R2 writes.
+
+For an intentional retry of a terminal failure, verify/fix the original problem
+and ensure Graphile has ended the old dispatch. As the owner call
+`select bur1alrites_private.retry_graphile_gallery(<gallery_id>);`. A repeated
+upload-finalization request never resets the job or adds another dispatch.
+An abrupt crash can prevent the last attempt's failure acknowledgement; if
+Graphile shows exhausted attempts and the clip is still processing, confirm
+encoder shutdown and recover using the rollback procedure instead of treating
+that row as a known terminal outcome.
+
+### Graphile rollback
+
+1. Pause finalization. Stop the Graphile gallery encoder and confirm it and
+   FFmpeg children have exited. Keep all originals and output.
+2. As the migration owner execute
+   `select bur1alrites_private.set_gallery_graphile_enabled(false);`. The switch
+   atomically returns unfinished Graphile work to the legacy queue and fences
+   the old SQL tokens. Published and terminally failed records stay intact.
+3. Start one legacy worker with `HLS_JOBS_ENABLED=true`; leave the application
+   producer on. Validate that returned jobs are claimed and new ones enter the
+   legacy queue, then resume finalization. Any retained Graphile messages for
+   handed-back gallery rows are stale on a future cutover. Leave the migration
+   installed. For a manual scan of a terminally failed item, stop all other
+   encoders before using the existing targeted scan procedure.
+
 ## Local preparation evidence and limitations
 
 In the detached release worktree, with no credential files copied and inherited

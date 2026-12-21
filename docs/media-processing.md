@@ -144,8 +144,8 @@ src/lib/gallery-processing.test.ts supabase/migrations/gallery-processing-permis
 `node scripts/test-gallery-processing-postgres.mjs` uses only a cached
 `postgres:15-alpine` image in its own `--rm` tmpfs container, with no network,
 published ports or persistent volumes. It tests permissions, aggregates, leases,
-backoff, row-limit-safe exclusions and concurrent claims; it never pulls an image
-or connects to shared Supabase.
+backoff, row-limit-safe exclusions, concurrent claims and the staged Graphile
+producer/RPC contract; it never pulls an image or connects to shared Supabase.
 
 ## Deployment boundary
 

@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import { mediaBytes, mediaConfirmation, type MediaEntry, type MediaInventory } from "@/lib/media-library";
 import { Action, Field, Notice } from "@/lib/shared-cms/react";
 import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
+import { SharedMediaLibrary } from "./shared-media-library";
 
-export function MediaPanel({ visible, removalBlocked, onBusyChange }: {
+export function MediaPanel({ visible, removalBlocked, onBusyChange, sharedMediaEnabled }: {
   visible: boolean;
   removalBlocked: boolean;
   onBusyChange: (busy: boolean) => void;
+  sharedMediaEnabled: boolean;
 }) {
   const router = useRouter();
   const [inventory, setInventory] = useState<MediaInventory | null>(null);
@@ -25,12 +27,12 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange }: {
 
   const begin = useCallback(() => { operation.current = true; setBusy(true); onBusyChange(true); }, [onBusyChange]);
   const end = useCallback(() => { operation.current = false; setBusy(false); onBusyChange(false); }, [onBusyChange]);
-  const reportError = useCallback((failure: unknown, fallback: string) => {
+  const reportError = useCallback((failure: unknown, fallback: string, setMessage: (message: string) => void = setError) => {
     if (failure instanceof AdminSessionExpiredError) {
       router.replace("/admin?expired=1&next=/admin/dashboard");
       return;
     }
-    setError(failure instanceof Error ? failure.message : fallback);
+    setMessage(failure instanceof Error ? failure.message : fallback);
   }, [router]);
 
   const refresh = useCallback(async () => {
@@ -89,6 +91,7 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange }: {
       </div>
       <div className="cms-row">
         <button type="button" className="cms-link" disabled={busy} onClick={() => { setMessage(""); void refresh(); }}>{busy ? "Inspecting media…" : "Refresh Media"}</button>
+        {sharedMediaEnabled ? <a className="clip-link" href="#shared-media-heading">Shared catalogue</a> : null}
       </div>
       {busy ? <Notice>Checking media…</Notice> : null}
       {error ? <Notice error>{error}</Notice> : null}
@@ -143,6 +146,7 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange }: {
           </div> : null}
         </article>)}
       </div>
+      {visible && sharedMediaEnabled ? <SharedMediaLibrary reportError={reportError} /> : null}
     </section>
   );
 }
