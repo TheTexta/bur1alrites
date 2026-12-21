@@ -145,7 +145,9 @@ recovery, source key, poster, manifest and slug stay under the gallery flow.
    that the job goes to `dextery-heavy`, outputs are written in the existing
    order, and the clip publishes and plays.
 
-`dextery_gallery` receives `{id: gallery_id}` and has five Graphile attempts.
+`dextery_gallery` receives `{"id":"<gallery_id>"}` and has five Graphile attempts.
+The ID is encoded as text on both first dispatch and retry to preserve bigint
+precision. The gallery row stores the current Graphile ticket ID separately.
 Graphile owns execution, retry timing and mutual exclusion. On each invocation,
 send its gallery ID and a fresh UUID to `start_graphile_gallery`; start returns
 zero rows for stale messages or the same row shape as the legacy claim RPC
@@ -160,14 +162,35 @@ to the finish RPC. A reconciliation scan must use
 terminally failed Graphile clips. This token fences SQL outcomes; use one
 encoder to protect stable R2 writes.
 
-For an intentional retry of a terminal failure, verify/fix the original problem
-and ensure Graphile has ended the old dispatch. As the owner call
-`select bur1alrites_private.retry_graphile_gallery(<gallery_id>);`. A repeated
-upload-finalization request never resets the job or adds another dispatch.
-An abrupt crash can prevent the last attempt's failure acknowledgement; if
-Graphile shows exhausted attempts and the clip is still processing, confirm
-encoder shutdown and recover using the rollback procedure instead of treating
-that row as a known terminal outcome.
+### Recover a last-attempt crash or retry a failed clip
+
+1. Confirm the interrupted gallery encoder and its FFmpeg children have exited.
+   Do not reschedule the old ticket or run a second encoder. If the final attempt
+   never acknowledged the result, look up the exact current dispatch as the
+   database owner:
+
+   ```sql
+   select g.gallery_id, g.graphile_state, g.graphile_job_id,
+          j.task_identifier, j.queue_name, j.attempts, j.max_attempts, j.locked_at, j.locked_by
+   from bur1alrites_private.gallery_processing g
+   left join graphile_worker.jobs j on j.id = g.graphile_job_id
+   where g.gallery_id = <gallery_id>;
+   ```
+
+2. For a `queued` or `running` gallery row, wait for Graphile to release the
+   ticket's lock. Confirm the same ticket is still present, has `attempts >=
+   max_attempts` and both lock fields are null. Call
+   `select bur1alrites_private.reconcile_graphile_gallery(<gallery_id>, <graphile_job_id>);`.
+   `true` records terminal failure and fences any previous token. `false`
+   means the ticket or its state did not match. An old lock, a missing ticket
+   or a different ticket is insufficient evidence; recheck state and use the
+   stopped-encoder rollback below if the ticket cannot be reconciled.
+3. Verify or fix the original failure, then call
+   `select bur1alrites_private.retry_graphile_gallery(<gallery_id>);` as the
+   owner. It refuses to enqueue while the previous ticket is still locked or
+   retryable. Once eligible it queues exactly one new ticket and retains the
+   original slug and storage paths. A repeated upload finalization never
+   resets the job or adds another dispatch.
 
 ### Graphile rollback
 

@@ -10,7 +10,10 @@ revoke all on bur1alrites_private.gallery_graphile_switch from public, anon, aut
 
 alter table bur1alrites_private.gallery_processing
   add column graphile_state text check (graphile_state in ('queued', 'running', 'failed', 'succeeded')),
+  add column graphile_job_id bigint,
   add column graphile_attempt_tokens uuid[] not null default '{}',
+  add constraint gallery_processing_graphile_ticket
+    check ((graphile_state is null) = (graphile_job_id is null)),
   add constraint gallery_processing_graphile_no_lease
     check (graphile_state is null or lease_token is null);
 
@@ -29,15 +32,18 @@ begin
   if not found then raise exception 'Gallery upload reservation not found'; end if;
   if item.status = 'archived' or (use_graphile and item.status = 'published') then return; end if;
 
-  insert into bur1alrites_private.gallery_processing (gallery_id, upload_session_id, graphile_state)
-    values (item.id, session_id, case when use_graphile then 'queued' end)
+  insert into bur1alrites_private.gallery_processing (gallery_id, upload_session_id)
+    values (item.id, session_id)
     on conflict (gallery_id) do nothing
     returning gallery_id into enqueued_id;
 
   -- Retried finalization (including after a lost response) never refreshes a job.
   if use_graphile and enqueued_id is not null then
-    perform graphile_worker.add_job('dextery_gallery', json_build_object('id', enqueued_id),
-      queue_name := 'dextery-heavy', max_attempts := 5);
+    update bur1alrites_private.gallery_processing set
+      graphile_state = 'queued',
+      graphile_job_id = (graphile_worker.add_job('dextery_gallery', json_build_object('id', enqueued_id::text),
+        queue_name := 'dextery-heavy', max_attempts := 5)).id
+      where gallery_id = enqueued_id;
     if item.status = 'failed' then
       update public.gallery_items set status = 'processing', processing_error = null
         where id = enqueued_id;
@@ -209,7 +215,8 @@ begin
     from bur1alrites_private.gallery_graphile_switch for update;
   if enable is not distinct from was_enabled then return; end if;
   if enable then
-    if to_regprocedure('graphile_worker.add_job(text,json,text,timestamptz,integer,text,integer,text[],text)') is null then
+    if to_regprocedure('graphile_worker.add_job(text,json,text,timestamptz,integer,text,integer,text[],text)') is null
+      or to_regclass('graphile_worker.jobs') is null then
       raise exception 'Install Graphile Worker in this database first';
     end if;
     if exists (select 1 from bur1alrites_private.gallery_processing
@@ -220,10 +227,43 @@ begin
     -- Keep terminal outcomes. Interrupted jobs become legacy jobs; retained
     -- Graphile messages for them are stale even if Graphile is enabled again.
     update bur1alrites_private.gallery_processing
-      set graphile_state = null, available_at = clock_timestamp(), attempts = 0
+      set graphile_state = null, graphile_job_id = null, available_at = clock_timestamp(), attempts = 0
       where graphile_state in ('queued', 'running');
   end if;
   update bur1alrites_private.gallery_graphile_switch set enabled = enable;
+end;
+$$;
+
+-- Recover a crash on the last attempt, even if its start RPC never committed.
+-- Only the current, unlocked, exhausted dispatch counts as evidence. Graphile
+-- cannot claim that ticket again unless an operator explicitly reschedules it.
+create function bur1alrites_private.reconcile_graphile_gallery(item_id bigint, ticket_id bigint)
+returns boolean language plpgsql set search_path = ''
+as $$
+declare use_graphile boolean;
+begin
+  select enabled into strict use_graphile
+    from bur1alrites_private.gallery_graphile_switch for share;
+  if not use_graphile then return false; end if;
+  perform 1 from public.gallery_items where id = item_id for no key update;
+  if not found then return false; end if;
+
+  update bur1alrites_private.gallery_processing j
+    set graphile_state = 'failed', completed_at = clock_timestamp()
+    where j.gallery_id = item_id and j.graphile_job_id = ticket_id
+      and j.graphile_state in ('queued', 'running')
+      and exists (
+        select 1 from graphile_worker.jobs ticket
+        where ticket.id = ticket_id and ticket.task_identifier = 'dextery_gallery'
+          and ticket.queue_name = 'dextery-heavy'
+          and ticket.locked_at is null and ticket.locked_by is null
+          and ticket.attempts >= ticket.max_attempts
+      );
+  if not found then return false; end if;
+
+  update public.gallery_items set status = 'failed', processing_error = 'Video processing could not be completed.'
+    where id = item_id and status <> 'archived';
+  return true;
 end;
 $$;
 
@@ -240,11 +280,16 @@ begin
   perform 1 from public.gallery_items where id = job_id and status = 'failed' for no key update;
   if not found then return false; end if;
   update bur1alrites_private.gallery_processing j
-    set graphile_state = 'queued', completed_at = null, attempts = 0
-    where j.gallery_id = job_id and j.graphile_state = 'failed';
+    set graphile_state = 'queued', completed_at = null, attempts = 0,
+        graphile_job_id = (graphile_worker.add_job('dextery_gallery', json_build_object('id', job_id::text),
+          queue_name := 'dextery-heavy', max_attempts := 5)).id
+    where j.gallery_id = job_id and j.graphile_state = 'failed'
+      and not exists (
+        select 1 from graphile_worker.jobs ticket
+        where ticket.id = j.graphile_job_id
+          and (ticket.locked_at is not null or ticket.locked_by is not null or ticket.attempts < ticket.max_attempts)
+      );
   if not found then return false; end if;
-  perform graphile_worker.add_job('dextery_gallery', json_build_object('id', job_id),
-    queue_name := 'dextery-heavy', max_attempts := 5);
   update public.gallery_items set status = 'processing', processing_error = null where id = job_id;
   return true;
 end;
@@ -255,6 +300,7 @@ revoke all on function public.finish_graphile_gallery(bigint, uuid, boolean, boo
 grant execute on function public.start_graphile_gallery(bigint, uuid) to service_role;
 grant execute on function public.finish_graphile_gallery(bigint, uuid, boolean, boolean) to service_role;
 revoke all on function bur1alrites_private.set_gallery_graphile_enabled(boolean) from public, anon, authenticated, service_role;
+revoke all on function bur1alrites_private.reconcile_graphile_gallery(bigint, bigint) from public, anon, authenticated, service_role;
 revoke all on function bur1alrites_private.retry_graphile_gallery(bigint) from public, anon, authenticated, service_role;
 
 do $$

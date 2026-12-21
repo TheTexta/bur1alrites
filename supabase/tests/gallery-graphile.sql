@@ -14,18 +14,28 @@ $$;
 -- Injectable Graphile contract: assert the actual args and force a failure
 -- after insert so the test can prove both sides of the transaction roll back.
 create schema graphile_worker;
-create table graphile_worker.test_jobs (identifier text, payload jsonb, queue_name text, max_attempts integer);
+create table graphile_worker.test_jobs (
+  id bigint generated always as identity primary key,
+  identifier text, payload jsonb, queue_name text, max_attempts integer,
+  attempts integer not null default 0, locked_at timestamptz, locked_by text
+);
+create view graphile_worker.jobs as
+  select id, identifier as task_identifier, queue_name, max_attempts, attempts, locked_at, locked_by
+  from graphile_worker.test_jobs;
 create function graphile_worker.add_job(
   identifier text, payload json default null, queue_name text default null,
   run_at timestamptz default null, max_attempts integer default null,
   job_key text default null, priority integer default null, flags text[] default null,
   job_key_mode text default 'replace'
-) returns void language plpgsql as $$
+) returns graphile_worker.test_jobs language plpgsql as $$
+declare ticket graphile_worker.test_jobs;
 begin
-  insert into graphile_worker.test_jobs values (identifier, payload::jsonb, queue_name, max_attempts);
+  insert into graphile_worker.test_jobs (identifier, payload, queue_name, max_attempts)
+    values (identifier, payload::jsonb, queue_name, max_attempts) returning * into ticket;
   if current_setting('test.reject_graphile_job', true) = 'true' then
     raise exception 'Injected Graphile enqueue failure';
   end if;
+  return ticket;
 end;
 $$;
 
@@ -40,6 +50,10 @@ select pg_temp.assert(
   and not has_function_privilege('service_role', 'bur1alrites_private.retry_graphile_gallery(bigint)', 'execute')
   and not has_table_privilege('service_role', 'bur1alrites_private.gallery_graphile_switch', 'select'),
   'switch and intentional retry are owner controlled');
+select pg_temp.assert(
+  (select bool_and(not has_function_privilege(r, 'bur1alrites_private.reconcile_graphile_gallery(bigint,bigint)', 'execute'))
+   from unnest(array['anon', 'authenticated', 'service_role']) r),
+  'only the migration owner can reconcile an exhausted ticket');
 
 insert into public.gallery_items (id, slug, extension, width, height, title, client, type, year, upload_session_id)
 values (10001, 'graphile-a', 'mov', 1, 1, 'test', 'test', 'test', '2026', '10000000-0000-0000-0000-000000000001'),
@@ -119,7 +133,7 @@ select pg_temp.assert(
 reset role;
 select pg_temp.assert(
   (select count(*) = 2 and bool_and(identifier = 'dextery_gallery' and queue_name = 'dextery-heavy' and max_attempts = 5)
-   and jsonb_agg(payload order by (payload->>'id')::bigint) = '[{"id":10001},{"id":10002}]'
+   and jsonb_agg(payload order by (payload->>'id')::bigint) = '[{"id":"10001"},{"id":"10002"}]'
    from graphile_worker.test_jobs),
   'one named Graphile job per promotion, with the agreed payload/queue/attempts; failure does not reschedule in SQL');
 select pg_temp.assert(
@@ -138,6 +152,9 @@ select pg_temp.assert(
   and (select count(*) = 0 from public.start_graphile_gallery(10002, gen_random_uuid())),
   'terminal failure blocks implicit retries and scanner takeover');
 reset role;
+select pg_temp.assert(not bur1alrites_private.retry_graphile_gallery(10002),
+  'retry waits until the previous ticket is exhausted');
+update graphile_worker.test_jobs set attempts = max_attempts where payload = '{"id":"10002"}';
 select pg_temp.assert(bur1alrites_private.retry_graphile_gallery(10002), 'explicit retry adds a new dispatch');
 select pg_temp.assert(not bur1alrites_private.retry_graphile_gallery(10002), 'duplicate explicit retry is refused');
 select pg_temp.assert((select count(*) = 3 from graphile_worker.test_jobs), 'exactly one intentional retry dispatched');
@@ -183,4 +200,58 @@ select pg_temp.assert(
   and public.gallery_processing_scan_exclusions() = '[]',
   'acknowledgement preserves archived status');
 reset role;
+
+-- Simulate two last-attempt crashes, one before and one after the start RPC.
+-- Both IDs must survive a JavaScript parse/serialization round-trip exactly.
+insert into public.gallery_items (id, slug, width, height, title, client, type, year, upload_session_id)
+values (9007199254740993, 'crash-running', 1, 1, 'test', 'test', 'test', '2026', '10000000-0000-0000-0000-000000000005'),
+       (9007199254740995, 'crash-queued', 1, 1, 'test', 'test', 'test', '2026', '10000000-0000-0000-0000-000000000006');
+set role service_role;
+select public.enqueue_gallery_processing('10000000-0000-0000-0000-000000000005');
+select public.enqueue_gallery_processing('10000000-0000-0000-0000-000000000006');
+select * from public.start_graphile_gallery(9007199254740993, '20000000-0000-0000-0000-000000000007');
+reset role;
+create temp table crash_tickets as
+  select j.gallery_id, ticket.id, ticket.payload, j.graphile_state
+  from graphile_worker.test_jobs ticket join bur1alrites_private.gallery_processing j on j.graphile_job_id = ticket.id
+  where j.gallery_id > 9007199254740992;
+select pg_temp.assert(
+  (select count(*) = 2 and bool_and(payload = jsonb_build_object('id', gallery_id::text)) from crash_tickets),
+  'enqueue persists the matching Graphile ticket and sends exact text IDs above 2^53');
+select pg_temp.assert(
+  (select not bur1alrites_private.reconcile_graphile_gallery(gallery_id, id) from crash_tickets where graphile_state = 'queued'),
+  'an unlocked ticket with attempts remaining cannot be reconciled');
+update graphile_worker.test_jobs set attempts = max_attempts, locked_at = now() - interval '5 hours', locked_by = 'crashed-worker'
+  where id in (select id from crash_tickets);
+select pg_temp.assert(
+  (select not bur1alrites_private.reconcile_graphile_gallery(gallery_id, id) from crash_tickets where graphile_state = 'running'),
+  'even a lock older than Graphile recovery timeout does not prove it was unlocked');
+update graphile_worker.test_jobs set locked_at = null, locked_by = null where id in (select id from crash_tickets);
+select pg_temp.assert(
+  (select not bur1alrites_private.reconcile_graphile_gallery(9007199254740993, id) from crash_tickets where graphile_state = 'queued'),
+  'another gallery item’s exhausted ticket is not evidence');
+update graphile_worker.test_jobs set identifier = 'other_task'
+  where id = (select id from crash_tickets where graphile_state = 'queued');
+select pg_temp.assert(
+  (select not bur1alrites_private.reconcile_graphile_gallery(gallery_id, id) from crash_tickets where graphile_state = 'queued'),
+  'the ticket must still belong to the gallery task');
+update graphile_worker.test_jobs set identifier = 'dextery_gallery' where id in (select id from crash_tickets);
+select pg_temp.assert(
+  bur1alrites_private.reconcile_graphile_gallery(gallery_id, id),
+  'matching unlocked exhausted ticket reconciles a ' || graphile_state || ' attempt')
+from crash_tickets;
+select pg_temp.assert(
+  not public.finish_graphile_gallery(9007199254740993, '20000000-0000-0000-0000-000000000007', true, false)
+  and (select count(*) = 2 from public.gallery_items where id > 9007199254740992 and status = 'failed'),
+  'reconciliation fences the old token and records terminal failure');
+select pg_temp.assert(bur1alrites_private.retry_graphile_gallery(9007199254740993),
+  'reconciled failure permits an intentional retry');
+select pg_temp.assert(
+  (select ticket.payload = '{"id":"9007199254740993"}' and ticket.id <> old.id
+   from bur1alrites_private.gallery_processing j join crash_tickets old using (gallery_id)
+   join graphile_worker.test_jobs ticket on ticket.id = j.graphile_job_id where j.gallery_id = 9007199254740993),
+  'retry sends an exact text ID and replaces the stored ticket');
+select pg_temp.assert(
+  (select not bur1alrites_private.reconcile_graphile_gallery(gallery_id, id) from crash_tickets where graphile_state = 'running'),
+  'old exhausted ticket cannot fail a newer dispatch');
 select 'gallery Graphile SQL assertions passed' as result;
