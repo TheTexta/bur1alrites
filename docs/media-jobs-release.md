@@ -121,7 +121,7 @@ compatibility is a rollback property, not the preferred enablement sequence.
 
 ## Graphile cutover
 
-`202612210001_gallery_graphile.sql` is an additive, default-off migration after
+`202612210002_gallery_graphile.sql` is an additive, default-off migration after
 `202612120005`. Apply it transactionally as the owning database role after
 checking the shared migration ledger. Keep `HLS_JOBS_ENABLED=true` on the
 application producer after cutover. The database switch chooses where its

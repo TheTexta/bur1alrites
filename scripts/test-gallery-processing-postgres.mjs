@@ -36,7 +36,7 @@ try {
     "supabase/migrations/202608280001_gallery_items.sql",
     "supabase/migrations/202610010001_r2_upload_reservations.sql",
     "supabase/migrations/202612120005_gallery_processing_jobs.sql",
-    "supabase/migrations/202612210001_gallery_graphile.sql",
+    "supabase/migrations/202612210002_gallery_graphile.sql",
     "supabase/tests/gallery-processing.sql",
     "supabase/tests/gallery-graphile.sql",
   ];
