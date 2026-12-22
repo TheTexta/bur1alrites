@@ -33,6 +33,8 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1000
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
+const sharedAssetId = "10000000-0000-0000-0000-000000000001";
+let sharedPreviewRequests = 0;
 let items = [
   { slug: "alpha", title: "Alpha", status: "published" },
   { slug: "beta", title: "Beta", status: "archived" },
@@ -102,6 +104,21 @@ await context.route("**/*", async route => {
     assert.equal(request.headers().authorization, `Bearer ${session.access_token}`);
     if (expired) return json(route, { error: "Fixture session expired." }, 401);
     if (url.pathname === "/api/admin/me") return json(route, { ok: true });
+    if (url.pathname === "/api/admin/dextery-media/assets") {
+      assert.equal(url.searchParams.get("kind"), "video");
+      const items = url.searchParams.get("q") === "no match" ? [] : [{
+        id: sharedAssetId, project: "bur1alrites", kind: "video", filename: "shared-fixture.mp4",
+        contentType: "video/mp4", size: 1024, status: "ready", partSize: 8 * 1024 ** 2,
+      }];
+      return json(route, { items, total: items.length });
+    }
+    if (url.pathname === `/api/admin/dextery-media/assets/${sharedAssetId}/preview`) {
+      sharedPreviewRequests++;
+      return json(route, {
+        id: sharedAssetId, status: "ready", playbackUrl: "https://cms-media.invalid/shared/playback.m3u8?signature=fixture",
+        posterUrl: "https://cms-media.invalid/shared/poster.jpg?signature=fixture", expiresAt: "2027-01-01",
+      });
+    }
     if (url.pathname === "/api/admin/media") {
       if (request.method() === "GET") return mediaFailure ? json(route, { error: "Fixture media inventory unavailable." }, 503) : json(route, { entries: mediaEntries(), deletionEnabled: true });
       if (request.method() === "DELETE") {
@@ -246,6 +263,30 @@ try {
   assert.equal(await media.getByRole("article", { name: "Media: Processing clip", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
   assert.equal(await media.getByRole("article", { name: "Media: Failed clip", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
   assert.equal(await media.getByRole("article", { name: "Media: orphan", exact: true }).getByRole("button", { name: /removal|Delete/ }).count(), 0);
+  if (process.env.DEXTERY_MEDIA_ENABLED === "true") {
+    const shared = media.getByRole("region", { name: "Shared catalogue", exact: true });
+    await shared.getByRole("button", { name: "Browse shared videos" }).press("Enter");
+    await shared.getByRole("heading", { name: "shared-fixture.mp4" }).waitFor();
+    assert.equal(sharedPreviewRequests, 0, "list does not sign or load previews");
+    await shared.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+    const preview = shared.getByLabel("shared-fixture.mp4 preview");
+    await preview.waitFor();
+    assert.equal(await preview.evaluate(node => node.muted), true);
+    await preview.evaluate(node => node.play());
+    await check(() => document.querySelector('[aria-label="shared-fixture.mp4 preview"]').currentTime > 0,
+      "shared catalogue previews the signed fixture HLS on demand");
+    await page.screenshot({ path: join(artifacts, "shared-media-desktop.png"), fullPage: true });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await check(() => document.documentElement.scrollWidth <= innerWidth, "shared catalogue fits 320px");
+    await page.screenshot({ path: join(artifacts, "shared-media-mobile.png"), fullPage: true });
+    await shared.getByRole("button", { name: "Close preview" }).click();
+    assert.equal(await preview.count(), 0);
+    await shared.getByRole("searchbox", { name: "Search shared videos" }).fill("no match");
+    await shared.getByRole("searchbox", { name: "Search shared videos" }).press("Enter");
+    await shared.getByText("No shared videos found.", { exact: true }).waitFor();
+    assert.equal(sharedPreviewRequests, 1);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+  }
   await page.getByRole("button", { name: "Gallery", exact: true }).click();
   assert.equal(await clip("alpha").getByLabel("Title", { exact: true }).inputValue(), "Unsaved retained title");
   await clip("alpha").getByRole("button", { name: "Discard edits", exact: true }).click();

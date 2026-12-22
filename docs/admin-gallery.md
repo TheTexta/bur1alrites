@@ -137,6 +137,12 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
 
 ## Media inventory and permanent removal (local preparation)
 
+With `DEXTERY_MEDIA_ENABLED=true` and server-side `DEXTERY_MEDIA_ORIGIN` and
+`DEXTERY_MEDIA_TOKEN` for `bur1alrites`, **Media → Shared catalogue** browses and
+searches shared videos and opens an on-demand signed preview. These previews
+are private and temporary. The existing **Add clip** upload, gallery metadata,
+and managed R2 inventory continue to use the site's own workflow.
+
 The **Media** section inspects the configured R2 source prefix and the complete
 gallery, not bundled files, external embeds or legacy Supabase buckets. Registered
 clips show saved status, dimensions, original/poster/manifest links when found,

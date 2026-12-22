@@ -64,6 +64,10 @@ migrations after checking its migration history.
   replay this repository against the shared installation. The version was selected
   to avoid a previously observed collision, not proof of current availability.
   See the [ordered release gates](media-jobs-release.md).
+- `202612210002_gallery_graphile.sql` stages the optional Graphile gallery
+  producer and worker RPCs. It depends on `202612120005` and defaults to
+  the legacy queue. The [Graphile cutover](media-jobs-release.md#graphile-cutover)
+  requires an explicit database-owner switch after the legacy queue drains.
 
 This does not provision a media catalogue or copy assets. The homepage has a
 static fallback list when the gallery request fails, but still needs configured

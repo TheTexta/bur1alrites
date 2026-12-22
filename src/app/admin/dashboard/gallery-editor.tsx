@@ -23,7 +23,7 @@ function isDirty(item: AdminGalleryItem, saved: AdminGalleryItem | undefined) {
   return Boolean(saved && (editableFields.some(field => item[field] !== saved[field]) || item.status !== saved.status));
 }
 
-export function GalleryEditor() {
+export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: boolean }) {
   const router = useRouter();
   const [items, setItems] = useState<AdminGalleryItem[]>([]);
   const [savedItems, setSavedItems] = useState<AdminGalleryItem[]>([]);
@@ -251,7 +251,7 @@ export function GalleryEditor() {
         <div hidden={view !== "upload"}>
           <UploadForm visible={view === "upload"} onUploaded={refreshAfterUpload} onViewGallery={() => changeView("gallery")} onGuardChange={setUploadGuard} />
         </div>
-        <MediaPanel visible={view === "media"} removalBlocked={editorBusy || hasUnsavedChanges || uploadGuard.hasWork} onBusyChange={setMediaBusy} />
+        <MediaPanel visible={view === "media"} removalBlocked={editorBusy || hasUnsavedChanges || uploadGuard.hasWork} onBusyChange={setMediaBusy} sharedMediaEnabled={sharedMediaEnabled} />
       </main>
     </Workspace>
   );

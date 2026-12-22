@@ -59,6 +59,7 @@ try {
     NEXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
     CMS_TEST_BASE_URL: `http://127.0.0.1:${port}`,
     CMS_BROWSER_RUN_ARTIFACTS: artifacts,
+    DEXTERY_MEDIA_ENABLED: "true",
   });
   server = spawn(process.execPath, [nextBinary, "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(port)], {
     stdio: "inherit", env,

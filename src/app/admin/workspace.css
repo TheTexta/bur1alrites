@@ -61,6 +61,7 @@
 .cms .media-entry summary { cursor: pointer; min-height: 2.75rem; align-content: center; }
 .cms .media-files { display: grid; gap: 1rem; margin-block: 1rem; padding-left: 1.25rem; }
 .cms .media-removal { max-width: 48rem; margin-top: 1rem; padding: 1rem; border: 1px solid var(--cms-danger); }
+.cms .shared-video-preview { max-width: 54rem; }
 @media (max-width: 44rem) {
   .cms .clip-upload { grid-template-columns: 1fr; gap: 2rem; }
 }

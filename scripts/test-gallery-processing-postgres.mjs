@@ -36,14 +36,17 @@ try {
     "supabase/migrations/202608280001_gallery_items.sql",
     "supabase/migrations/202610010001_r2_upload_reservations.sql",
     "supabase/migrations/202612120005_gallery_processing_jobs.sql",
+    "supabase/migrations/202612210002_gallery_graphile.sql",
     "supabase/tests/gallery-processing.sql",
+    "supabase/tests/gallery-graphile.sql",
   ];
   const sql = baseline + files.map(path => readFileSync(new URL(path, root), "utf8")).join("\n");
   const output = docker(["exec", "--interactive", name, "psql", "-X", "-q", "--single-transaction", "-U", "postgres", "-v", "ON_ERROR_STOP=1"], { input: sql });
-  console.log(output.split("\n").filter(Boolean).at(-2)?.trim() === "gallery processing SQL assertions passed"
-    ? "Gallery processing SQL assertions passed." : output);
+  if (!output.includes("gallery Graphile SQL assertions passed")) throw new Error("Graphile assertions did not complete.");
+  console.log("Legacy and Graphile gallery SQL assertions passed.");
   docker(["exec", "--interactive", name, "psql", "-X", "-q", "-U", "postgres", "-v", "ON_ERROR_STOP=1"], {
     input: `
+      select bur1alrites_private.set_gallery_graphile_enabled(false);
       insert into public.gallery_items (slug, width, height, title, client, type, year, upload_session_id)
       values ('race-a', 1, 1, 'test', 'test', 'test', '2026', '00000000-0000-0000-0000-000000000004'),
              ('race-b', 1, 1, 'test', 'test', 'test', '2026', '00000000-0000-0000-0000-000000000005');
