@@ -5,14 +5,17 @@ import { useState } from "react";
 
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 
-export function AdminHeader({ hasUnsavedChanges, busy = false }: { hasUnsavedChanges: boolean; busy?: boolean }) {
+export function AdminHeader({ busy, beginSignOut, releaseSignOut }: {
+  busy: boolean;
+  beginSignOut: () => boolean;
+  releaseSignOut: () => void;
+}) {
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
 
   async function logout() {
-    if (busy) return;
-    if (hasUnsavedChanges && !window.confirm("Discard unsaved edits and same-page upload retry state, and sign out?")) return;
+    if (busy || loggingOut || !beginSignOut()) return;
 
     setLoggingOut(true);
     setError("");
@@ -22,6 +25,7 @@ export function AdminHeader({ hasUnsavedChanges, busy = false }: { hasUnsavedCha
       router.replace("/admin");
       router.refresh();
     } catch (logoutError) {
+      releaseSignOut();
       setError(logoutError instanceof Error ? logoutError.message : "Could not sign out.");
       setLoggingOut(false);
     }

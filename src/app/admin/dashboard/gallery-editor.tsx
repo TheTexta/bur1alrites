@@ -1,17 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { AdminGalleryItem, GalleryStatus } from "@/lib/gallery";
 import { Action, Notice, Workspace } from "@/lib/shared-cms/react";
 
-import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
+import { AdminSessionExpiredError, expiredAdminPath, requestAdminJson } from "./admin-api";
 import { AdminHeader } from "./admin-header";
 import { GalleryItemEditor, type EditableField } from "./gallery-item-editor";
 import { moveToPosition } from "./gallery-workflow";
 import { MediaPanel } from "./media-panel";
-import { UploadForm } from "./upload-form";
+import { UploadForm, type UploadGuard } from "./upload-form";
 
 type Feedback = { kind: "saving" | "success" | "error"; message: string };
 type View = "gallery" | "upload" | "media";
@@ -36,6 +36,10 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
   const [dropTarget, setDropTarget] = useState("");
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [announcement, setAnnouncement] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const upload = useRef<UploadGuard>(null);
+  const galleryDirty = useRef(false);
   const [uploadGuard, setUploadGuard] = useState({ busy: false, hasWork: false });
   const [mediaBusy, setMediaBusy] = useState(false);
   const operation = useRef(false);
@@ -47,8 +51,19 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
   const hasUnsavedChanges = items.some(item => isDirty(item, savedBySlug.get(item.slug)));
   const saving = Object.values(feedback).some(value => value.kind === "saving");
   const editorBusy = saving || Boolean(movingSlug) || uploadGuard.busy || loading;
-  const busy = editorBusy || mediaBusy;
+  const busy = editorBusy || mediaBusy || signingOut;
   const reorderDisabled = hasUnsavedChanges || busy || loading || Boolean(loadError) || filter !== "all";
+
+  useLayoutEffect(() => { galleryDirty.current = hasUnsavedChanges; }, [hasUnsavedChanges]);
+
+  const handleSessionExpired = useCallback((retain = false) => {
+    const policy = upload.current?.getPolicy();
+    if (retain || galleryDirty.current || policy?.hasWork || policy?.busy) {
+      setAuthRequired(true);
+      return;
+    }
+    router.replace(expiredAdminPath);
+  }, [router]);
 
   const loadGallery = useCallback(async () => {
     const requestId = ++galleryRequest.current.generation;
@@ -57,19 +72,17 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
     try {
       const { items: nextItems } = await requestAdminJson<{ items: AdminGalleryItem[] }>("/api/admin/gallery");
       if (requestId !== galleryRequest.current.generation) return;
+      setAuthRequired(false);
       setItems(nextItems);
       setSavedItems(nextItems);
     } catch (error) {
       if (requestId !== galleryRequest.current.generation) return;
-      if (error instanceof AdminSessionExpiredError) {
-        router.replace("/admin?expired=1&next=/admin/dashboard");
-        return;
-      }
+      if (error instanceof AdminSessionExpiredError) handleSessionExpired();
       setLoadError(error instanceof Error ? error.message : "Could not load the gallery.");
     } finally {
       if (requestId === galleryRequest.current.generation) setLoading(false);
     }
-  }, [router]);
+  }, [handleSessionExpired]);
 
   useEffect(() => {
     const requests = galleryRequest.current;
@@ -85,16 +98,40 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
 
   useEffect(() => {
     function warnBeforeUnload(event: BeforeUnloadEvent) {
-      if (hasUnsavedChanges || busy || uploadGuard.hasWork) event.preventDefault();
+      const policy = upload.current?.getPolicy();
+      if (!hasUnsavedChanges && !busy && !policy?.hasWork && !policy?.busy) return;
+      event.preventDefault();
+      event.returnValue = "";
     }
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [hasUnsavedChanges, busy, uploadGuard.hasWork]);
+  }, [hasUnsavedChanges, busy]);
 
   function changeView(nextView: View) {
-    if (nextView === view || busy) return;
+    if (nextView === view || busy || operation.current || upload.current?.getPolicy().busy) return;
     // Keep edits and UploadForm mounted: section navigation must not discard work.
     setView(nextView);
+  }
+
+  function beginSignOut() {
+    const guard = upload.current;
+    const policy = guard?.getPolicy();
+    if (!guard || busy || operation.current || policy?.busy) return false;
+    const warnings = [
+      hasUnsavedChanges ? "Your unsaved gallery edits will be discarded." : "",
+      policy?.confirmationPending
+        ? "The clip may already be queued. Signing out loses this page's confirmation state."
+        : policy?.hasWork ? "Your selected source and unsaved upload details will be discarded." : "",
+    ].filter(Boolean);
+    if (warnings.length && !window.confirm([...warnings, "Sign out?"].join("\n\n"))) return false;
+    guard.beginDeparture();
+    setSigningOut(true);
+    return true;
+  }
+
+  function releaseSignOut() {
+    upload.current?.releaseDeparture();
+    setSigningOut(false);
   }
 
   function updateItem(slug: string, field: EditableField | "status", value: string) {
@@ -111,7 +148,7 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
   }
 
   async function saveItem(item: AdminGalleryItem) {
-    if (operation.current) return;
+    if (operation.current || upload.current?.getPolicy().busy) return;
     operation.current = true;
     setFeedback(current => ({ ...current, [item.slug]: { kind: "saving", message: "Saving…" } }));
     try {
@@ -123,14 +160,12 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
         `/api/admin/gallery/${encodeURIComponent(item.slug)}`,
         { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
       );
+      setAuthRequired(false);
       setItems(current => current.map(value => value.slug === saved.slug ? saved : value));
       setSavedItems(current => current.map(value => value.slug === saved.slug ? saved : value));
       setFeedback(current => ({ ...current, [item.slug]: { kind: "success", message: "Changes saved." } }));
     } catch (error) {
-      if (error instanceof AdminSessionExpiredError) {
-        router.replace("/admin?expired=1&next=/admin/dashboard");
-        return;
-      }
+      if (error instanceof AdminSessionExpiredError) handleSessionExpired(true);
       setFeedback(current => ({
         ...current, [item.slug]: { kind: "error", message: `${error instanceof Error ? error.message : "Could not save."} Your edits are still here; try Save changes again.` },
       }));
@@ -159,7 +194,8 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
       setAnnouncement(`${slug} moved to position ${target + 1}. Order saved.`);
     } catch (error) {
       if (error instanceof AdminSessionExpiredError) {
-        router.replace("/admin?expired=1&next=/admin/dashboard");
+        handleSessionExpired();
+        setAnnouncement("");
         return;
       }
       setAnnouncement("");
@@ -172,12 +208,15 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
     }
   }
 
-  async function refreshAfterUpload() {
-    if (hasUnsavedChanges) {
+  async function refreshAfterUpload(signal: AbortSignal) {
+    if (galleryDirty.current) {
       setAnnouncement("Source confirmed. Your gallery edits are preserved. Save or discard them, then refresh to see the new clip.");
       return;
     }
-    const { items: nextItems } = await requestAdminJson<{ items: AdminGalleryItem[] }>("/api/admin/gallery");
+    const { items: nextItems } = await requestAdminJson<{ items: AdminGalleryItem[] }>("/api/admin/gallery", { signal });
+    signal.throwIfAborted();
+    if (galleryDirty.current) return;
+    setAuthRequired(false);
     setItems(nextItems);
     setSavedItems(nextItems);
     setLoadError("");
@@ -186,14 +225,15 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
   return (
     <Workspace
       title="bur1alrites / CMS"
-      account={<AdminHeader hasUnsavedChanges={hasUnsavedChanges || uploadGuard.hasWork} busy={busy} />}
+      account={<AdminHeader busy={busy} beginSignOut={beginSignOut} releaseSignOut={releaseSignOut} />}
       navigation={<>
         <button aria-current={view === "gallery" ? "page" : undefined} disabled={busy} onClick={() => changeView("gallery")}>Gallery</button>
         <button aria-current={view === "upload" ? "page" : undefined} disabled={busy} onClick={() => changeView("upload")}>Add clip{uploadGuard.hasWork ? " · In progress" : ""}</button>
         <button aria-current={view === "media" ? "page" : undefined} disabled={busy} onClick={() => changeView("media")}>Media</button>
       </>}
     >
-      <main className="cms-body">
+      <main className="cms-body" inert={signingOut}>
+        {authRequired ? <Notice>Your session ended. <a href={expiredAdminPath} target="_blank" rel="noopener noreferrer" className="clip-link">Sign in in another tab</a>, then return here and retry. Your local work is still here.</Notice> : null}
         <section hidden={view !== "gallery"} aria-labelledby="gallery-heading">
           <div className="cms-section-header">
             <h1 id="gallery-heading" className="sr-only">Gallery</h1>
@@ -248,10 +288,10 @@ export function GalleryEditor({ sharedMediaEnabled }: { sharedMediaEnabled: bool
             ) : null)}
           </div>
         </section>
-        <div hidden={view !== "upload"}>
-          <UploadForm visible={view === "upload"} onUploaded={refreshAfterUpload} onViewGallery={() => changeView("gallery")} onGuardChange={setUploadGuard} />
+        <div hidden={view !== "upload"} inert={view !== "upload"}>
+          <UploadForm ref={upload} visible={view === "upload"} onUploaded={refreshAfterUpload} onViewGallery={() => changeView("gallery")} onGuardChange={setUploadGuard} />
         </div>
-        <MediaPanel visible={view === "media"} removalBlocked={editorBusy || hasUnsavedChanges || uploadGuard.hasWork} onBusyChange={setMediaBusy} sharedMediaEnabled={sharedMediaEnabled} />
+        <MediaPanel visible={view === "media"} removalBlocked={editorBusy || hasUnsavedChanges || uploadGuard.hasWork} onBusyChange={setMediaBusy} onSessionExpired={handleSessionExpired} sharedMediaEnabled={sharedMediaEnabled} />
       </main>
     </Workspace>
   );

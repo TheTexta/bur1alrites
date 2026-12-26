@@ -45,7 +45,14 @@ let items = [
 let galleryFailure = true;
 let saveFailure = true;
 let reorderFailure = false;
-let confirmationFailure = true;
+let confirmationResult = { status: 503, body: { error: "Fixture confirmation response lost." } };
+let preparationHold;
+let transferHold;
+let confirmationHold;
+let signingExpired = false;
+let cleanupAcknowledged = true;
+let uploadDeletes = 0;
+let signOutCalls = 0;
 let prepared = 0;
 let confirmations = 0;
 let transferred = 0;
@@ -154,21 +161,35 @@ await context.route("**/*", async route => {
     }
     if (url.pathname === "/api/admin/upload") {
       const body = request.postDataJSON();
-      if (request.method() === "POST") { prepared++; return json(route, { session: "same-page-fixture-session", partCount: 1, partSize: 32 * 1024 ** 2 }); }
-      if (request.method() === "PATCH") return json(route, { parts: [{ partNumber: 1, url: `${base}/offline-part` }] });
+      if (request.method() === "POST") {
+        prepared++;
+        await preparationHold?.promise;
+        return json(route, { session: "same-page-fixture-session", partCount: 1, partSize: 32 * 1024 ** 2 });
+      }
+      if (request.method() === "PATCH") return signingExpired
+        ? json(route, { error: "Fixture session expired." }, 401)
+        : json(route, { parts: [{ partNumber: 1, url: `${base}/offline-part` }] });
       if (request.method() === "PUT") {
         confirmations++;
         confirmationsTokens.push(body.session);
-        if (confirmationFailure) return json(route, { error: "Fixture confirmation response lost." }, 503);
-        return json(route, { item: { slug: "fixture", status: "processing" } });
+        await confirmationHold?.promise;
+        return json(route, confirmationResult.body, confirmationResult.status);
       }
-      if (request.method() === "DELETE") return json(route, { aborted: true });
+      if (request.method() === "DELETE") {
+        uploadDeletes++;
+        return json(route, { aborted: cleanupAcknowledged });
+      }
     }
     throw new Error(`Unexpected admin fixture request: ${request.method()} ${url.pathname}`);
   }
   if (url.origin === base && url.pathname === "/offline-part") {
     transferred++;
+    await transferHold?.promise;
     return route.fulfill({ status: 200, headers: { ETag: '"fixture-part"' } });
+  }
+  if (url.origin === new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || base).origin && url.pathname === "/auth/v1/logout") {
+    signOutCalls++;
+    return json(route, { message: "Fixture sign-out unavailable." }, 503);
   }
   if (url.hostname === "cms-media.invalid") {
     if (url.pathname.endsWith(".jpg")) return route.fulfill({ contentType: "image/jpeg", body: fixtureFile("poster.jpg") });
@@ -202,6 +223,19 @@ const clickHeader = async name => {
       && rect.bottom <= innerHeight && rect.right <= innerWidth;
   }), true, "Header control is reachable in the viewport after returning to the top.");
   await control.click();
+};
+const uploadSource = () => page.getByRole("button", { name: "Upload source", exact: true });
+const retryConfirmation = () => page.getByRole("button", { name: "Retry confirmation", exact: true });
+const uploadInput = () => page.locator("#clip-file");
+const sourceFixture = () => ({ name: "fixture.mp4", mimeType: "video/mp4", buffer: fixtureFile("fixture.mp4") });
+const selectSource = async () => {
+  await uploadInput().setInputFiles(sourceFixture());
+  await page.locator("#clip-client").fill("Fixture client");
+  await check(() => !document.querySelector('.clip-transfer button[type="submit"]')?.disabled);
+};
+const reloadDashboard = async () => {
+  await page.goto(`${base}/admin/dashboard`);
+  await clip("gamma").getByRole("heading", { name: "1. Gamma", exact: true }).waitFor();
 };
 try {
   await page.goto(`${base}/admin/dashboard`);
@@ -355,8 +389,57 @@ try {
   await page.locator("#clip-client").fill("Fixture client");
   await check(() => [...document.querySelectorAll(".clip-upload *")].filter(element => element.getClientRects().length).every(element => element.getBoundingClientRect().right <= innerWidth), "mobile upload controls stay inside the viewport");
   await page.screenshot({ path: join(artifacts, "upload-mobile-dark.png"), fullPage: true });
-  await page.getByRole("button", { name: "Upload source", exact: true }).click();
-  await page.getByRole("button", { name: "Retry confirmation", exact: true }).waitFor({ timeout: 20000 });
+  await clickHeader("Gallery");
+  assert.equal(await page.locator(".clip-upload").evaluate(node => Boolean(node.closest("[hidden][inert]"))), true);
+  assert.equal(await uploadSource().count(), 0);
+  await clickHeader("Add clip · In progress");
+  assert.equal(await uploadInput().evaluate(input => input.files[0]?.name), "fixture.mp4");
+  assert.equal(await page.locator("#clip-client").inputValue(), "Fixture client");
+
+  await clickHeader("Account");
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+  const decline = page.waitForEvent("dialog");
+  const declined = signOut.click();
+  const warning = await decline;
+  assert.match(warning.message(), /selected source and unsaved upload details/);
+  await warning.dismiss();
+  await declined;
+  assert.equal(signOutCalls, 0);
+  const accept = page.waitForEvent("dialog");
+  const accepted = signOut.click();
+  await (await accept).accept();
+  await accepted;
+  await page.getByRole("alert").filter({ hasText: "Fixture sign-out unavailable" }).waitFor();
+  assert.equal(signOutCalls, 1);
+  assert.equal(await uploadInput().evaluate(input => input.files[0]?.name), "fixture.mp4");
+  assert.equal(await uploadSource().isEnabled(), true);
+  // Auth removes the local session even when the sign-out endpoint fails.
+  await uploadSource().click();
+  await page.getByRole("link", { name: "Sign in in another tab", exact: true }).waitFor();
+  assert.equal(prepared, 0);
+  assert.equal(await uploadInput().evaluate(input => input.files[0]?.name), "fixture.mp4");
+  await page.evaluate(value => localStorage.setItem("sb-127-auth-token", JSON.stringify(value)), session);
+  console.log("PASS mobile draft and native file survive tabs, failed sign-out and missing local auth");
+
+  preparationHold = Promise.withResolvers();
+  try {
+    const sent = page.waitForRequest(request => request.url() === `${base}/api/admin/upload` && request.method() === "POST");
+    await page.evaluate(() => {
+      const form = document.querySelector(".clip-upload");
+      const button = form.querySelector('button[type="submit"]');
+      form.requestSubmit(button);
+      form.requestSubmit(button);
+      document.querySelector('button[title="Sign out"]').click();
+      [...document.querySelectorAll(".cms-nav button")].find(button => button.textContent === "Gallery").click();
+    });
+    await sent;
+    await check(() => [...document.querySelectorAll(".cms-nav button")].every(button => button.disabled));
+    assert.equal(await page.getByRole("button", { name: "Gallery", exact: true }).isDisabled(), true);
+    assert.equal(await signOut.isDisabled(), true);
+    assert.equal(signOutCalls, 1);
+    assert.equal(await uploadInput().isVisible(), true);
+  } finally { preparationHold.resolve(); preparationHold = undefined; }
+  await retryConfirmation().waitFor({ timeout: 20000 });
   assert.equal(prepared, 1);
   assert.equal(transferred, 1);
   assert.equal(confirmations, 3);
@@ -369,21 +452,125 @@ try {
   await clickHeader(/Add clip · In progress/);
   await page.getByRole("button", { name: "Retry confirmation", exact: true }).waitFor();
   assert.equal(await page.locator("#clip-title").isDisabled(), true);
-  confirmationFailure = false;
-  await page.getByRole("button", { name: "Retry confirmation", exact: true }).click();
+  confirmationResult = { status: 401, body: { error: "Fixture session expired." } };
+  await retryConfirmation().click();
+  await page.getByRole("link", { name: "Sign in in another tab", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Sign in in another tab", exact: true }).getAttribute("target"), "_blank");
+  assert.equal(new URL(page.url()).pathname, "/admin/dashboard");
+  confirmationResult = { status: 200, body: { item: { slug: "different-clip" } } };
+  await retryConfirmation().click();
+  await page.getByText("The response did not confirm this clip.", { exact: true }).waitFor({ timeout: 20000 });
+  await page.screenshot({ path: join(artifacts, "upload-confirmation-uncertain.png"), fullPage: true });
+  confirmationResult = { status: 200, body: { item: { slug: "fixture", status: "processing" } } };
+  await retryConfirmation().click();
   await page.getByRole("button", { name: "Open gallery", exact: true }).waitFor();
   assert.equal(prepared, 1);
   assert.equal(transferred, 1);
-  assert.equal(confirmations, 4);
-  assert.deepEqual(confirmationsTokens, Array(4).fill("same-page-fixture-session"));
+  assert.equal(confirmations, 8);
+  assert.deepEqual(confirmationsTokens, Array(8).fill("same-page-fixture-session"));
+  assert.equal(uploadDeletes, 0);
   await page.getByRole("button", { name: "Open gallery", exact: true }).click();
   assert.equal(await clip("alpha").getByLabel("Title", { exact: true }).inputValue(), "Retained during upload retry");
   await clip("alpha").getByRole("button", { name: "Discard edits", exact: true }).click();
-  console.log("PASS same-page confirmation retry survives tab navigation, without another source upload");
+  console.log("PASS lost, expired-auth and malformed confirmation responses retry one session without resending the source");
 
-  await page.reload();
+  await reloadDashboard();
   await page.waitForFunction(() => document.querySelector(".cms")?.dataset.cmsTheme === "dark");
-  await clip("gamma").getByRole("heading", { name: "1. Gamma", exact: true }).waitFor();
+  await clickHeader("Add clip");
+  await selectSource();
+  confirmationResult = { status: 400, body: { error: "Your upload session expired or is invalid." } };
+  const beforeInvalid = confirmations;
+  await uploadSource().click();
+  await page.getByRole("alert").filter({ hasText: "Ask an administrator to reconcile" }).waitFor();
+  assert.equal(await retryConfirmation().isDisabled(), true);
+  assert.equal(await uploadInput().isDisabled(), true);
+  assert.equal(confirmations, beforeInvalid + 1);
+  assert.equal(uploadDeletes, 0);
+
+  await reloadDashboard();
+  await clickHeader("Add clip");
+  await selectSource();
+  signingExpired = true;
+  cleanupAcknowledged = false;
+  await uploadSource().click();
+  await page.getByRole("alert").filter({ hasText: "Cleanup could not be confirmed." }).waitFor();
+  assert.equal(uploadDeletes, 1);
+  assert.equal(confirmations, beforeInvalid + 1);
+  assert.equal(await uploadSource().isEnabled(), true);
+  signingExpired = false;
+  galleryFailure = true;
+  confirmationResult = { status: 200, body: { item: { slug: "fixture", status: "processing" } } };
+  const beforeNewSource = prepared;
+  await uploadSource().click();
+  await page.getByText(/Source confirmed, but the gallery could not be refreshed/).waitFor();
+  assert.equal(await uploadSource().isDisabled(), true);
+  assert.equal(prepared, beforeNewSource + 1);
+  assert.equal(confirmations, beforeInvalid + 2);
+  assert.equal(uploadDeletes, 1);
+  galleryFailure = false;
+  console.log("PASS unconfirmed transfer cleanup is reported, and a failed refresh keeps acknowledged confirmation");
+
+  await reloadDashboard();
+  await clickHeader("Add clip");
+  await selectSource();
+  await clickHeader("Gallery");
+  expired = true;
+  await page.getByRole("button", { name: "Refresh gallery", exact: true }).click();
+  await page.getByText("Your local work is still here.", { exact: false }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/admin/dashboard");
+  expired = false;
+  await clickHeader("Add clip · In progress");
+  assert.equal(await uploadInput().evaluate(input => input.files[0]?.name), "fixture.mp4");
+  console.log("PASS expired upload sessions require reconciliation and unrelated auth expiry keeps local drafts");
+
+  const reloadWarning = page.waitForEvent("dialog");
+  await page.evaluate(() => { setTimeout(() => window.location.reload(), 0); });
+  const beforeUnload = await reloadWarning;
+  assert.equal(beforeUnload.type(), "beforeunload");
+  await beforeUnload.dismiss();
+  assert.equal(await uploadInput().evaluate(input => input.files[0]?.name), "fixture.mp4");
+
+  const leavesDashboard = () => page.evaluate(() => { window.next.router.push("/"); });
+  const partMatches = request => request.url() === `${base}/offline-part`;
+  const uploadMatches = (request, method) => request.url() === `${base}/api/admin/upload` && request.method() === method;
+  for (const stage of ["transfer", "confirmation"]) {
+    if (stage === "transfer") transferHold = Promise.withResolvers();
+    else {
+      await reloadDashboard();
+      await clickHeader("Add clip");
+      await selectSource();
+      await page.clock.install();
+      confirmationHold = Promise.withResolvers();
+    }
+    const previous = confirmations;
+    confirmationResult = { status: 503, body: { error: "Fixture confirmation response lost." } };
+    const matchesStage = stage === "transfer" ? partMatches : request => uploadMatches(request, "PUT");
+    const sent = page.waitForRequest(matchesStage);
+    await uploadSource().click();
+    await sent;
+    const requestFailed = stage === "transfer" ? page.waitForEvent("requestfailed", { predicate: partMatches }) : null;
+    const response = stage === "confirmation" ? page.waitForResponse(result => matchesStage(result.request())) : null;
+    try {
+      await leavesDashboard();
+      await page.waitForURL(`${base}/`);
+      await page.locator(".clip-upload").waitFor({ state: "detached" });
+      await requestFailed;
+    } finally {
+      transferHold?.resolve();
+      confirmationHold?.resolve();
+      transferHold = undefined;
+      confirmationHold = undefined;
+    }
+    if (response) {
+      await (await response).finished();
+      await page.clock.runFor(6000);
+    }
+    assert.equal(confirmations, previous + (stage === "confirmation" ? 1 : 0));
+    assert.equal(uploadDeletes, 1);
+  }
+  console.log("PASS SPA teardown cancels active part IO without cleanup or retrying an admitted PUT");
+
+  await reloadDashboard();
   expired = true;
   await page.getByRole("button", { name: "Refresh gallery", exact: true }).click();
   await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();

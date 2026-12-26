@@ -32,6 +32,46 @@ function transport(fail: (part: number, attempt: number) => boolean) {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("browser multipart transfer", () => {
+  it("discards a late signed part and never opens an XHR after cancellation", async () => {
+    const mock = transport(() => false);
+    const signing = Promise.withResolvers<unknown>();
+    const request = async <T>() => await signing.promise as T;
+    const controller = new AbortController();
+    const done = uploadMultipart(new File(["tiny"], "clip.mp4"), { session: "session", partSize: 4, partCount: 1 }, request, () => {}, controller.signal);
+    const cancelled = expect(done).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    signing.resolve({ parts: [{ partNumber: 1, url: "1" }] });
+    await cancelled;
+    expect(mock.maximum()).toBe(0);
+  });
+
+  it("aborts all active XHRs without allocating the remaining parts", async () => {
+    vi.useFakeTimers();
+    const mock = transport(() => false);
+    const controller = new AbortController();
+    const done = uploadMultipart(new File([new Uint8Array(80)], "clip.mp4"), { session: "session", partSize: 10, partCount: 8 }, mock.request, () => {}, controller.signal);
+    const cancelled = expect(done).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(1);
+    controller.abort();
+    await cancelled;
+    await vi.runAllTimersAsync();
+    expect(mock.aborts()).toBe(3);
+    expect(mock.signed).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels the retry delay without signing another part", async () => {
+    vi.useFakeTimers();
+    const mock = transport(() => true);
+    const controller = new AbortController();
+    const done = uploadMultipart(new File(["tiny"], "clip.mp4"), { session: "session", partSize: 4, partCount: 1 }, mock.request, () => {}, controller.signal);
+    const cancelled = expect(done).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(20);
+    controller.abort();
+    await cancelled;
+    expect(mock.signed).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("bounds concurrency, signs fresh retries, and reports complete progress", async () => {
     vi.useFakeTimers(); const mock = transport((part, attempt) => part === 2 && attempt === 1);
     const progress = vi.fn();

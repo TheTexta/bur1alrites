@@ -140,7 +140,7 @@ try {
     };
   });
   let saveRequests = 0, prepared = 0, transferred = 0, confirmations = 0;
-  let saveResponse, refreshResponse;
+  let saveResponse, refreshResponse, uploadSlug;
   const prepareResponse = deferred(), partResponse = deferred(), confirmResponse = deferred(), retryResponse = deferred();
   const sessions = [];
   await editorContext.route("**/*", async route => {
@@ -161,6 +161,7 @@ try {
         prepared++;
         assert.equal(data.width, 320);
         assert.equal(data.height, 180);
+        uploadSlug = data.slug;
         await prepareResponse.promise;
         return json(route, { session: "adoption-same-session", partCount: 1, partSize: 32 * 1024 ** 2 });
       }
@@ -171,7 +172,7 @@ try {
         if (confirmations === 1) await confirmResponse.promise;
         if (confirmations <= 3) return json(route, { error: "Synthetic lost confirmation response." }, 503);
         await retryResponse.promise;
-        return json(route, { item: { slug: "fixture", status: "processing" } });
+        return json(route, { item: { slug: uploadSlug, status: "processing" } });
       }
     }
     if (url.pathname === "/adoption-part") {
