@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock("@/lib/supabase/browser", () => ({ getSupabaseBrowserClient: () => ({ auth: { getSession: mock.session } }) }));
-import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
+import { AdminRequestError, AdminSessionExpiredError, requestAdminJson } from "./admin-api";
 
 beforeEach(() => {
   mock.session.mockResolvedValue({ data: { session: { access_token: "caller-token" } } });
@@ -29,6 +29,36 @@ describe("CMS authenticated API client", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(requestAdminJson("/api/admin/gallery")).rejects.toBeInstanceOf(AdminSessionExpiredError);
     await expect(requestAdminJson("/api/admin/gallery")).rejects.toThrow("Not a project member.");
-    await expect(requestAdminJson("/api/admin/upload")).rejects.toThrow("Clip slug already exists.");
+    await expect(requestAdminJson("/api/admin/upload")).rejects.toEqual(new AdminRequestError("Clip slug already exists.", 409));
+  });
+  it("does not send a request cancelled while looking up the session", async () => {
+    const session = Promise.withResolvers<{ data: { session: { access_token: string } } }>();
+    mock.session.mockReturnValueOnce(session.promise);
+    const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    const request = requestAdminJson("/api/admin/upload", { method: "POST", signal: controller.signal });
+    const cancelled = expect(request).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    session.resolve({ data: { session: { access_token: "caller-token" } } });
+    await cancelled;
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("checks ownership after auth without passing a cancellation signal to an admitted PUT", async () => {
+    const session = Promise.withResolvers<{ data: { session: { access_token: string } } }>();
+    mock.session.mockReturnValueOnce(session.promise);
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ item: { slug: "clip" } }));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    const init = { method: "PUT" };
+    const request = requestAdminJson("/api/admin/upload", init, () => controller.signal.throwIfAborted());
+    const cancelled = expect(request).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    session.resolve({ data: { session: { access_token: "caller-token" } } });
+    await cancelled;
+    expect(fetch).not.toHaveBeenCalled();
+    const active = new AbortController();
+    await requestAdminJson("/api/admin/upload", init, () => active.signal.throwIfAborted());
+    expect(fetch.mock.calls[0][1]).not.toHaveProperty("signal");
   });
 });

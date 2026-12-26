@@ -1,19 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { mediaBytes, mediaConfirmation, type MediaEntry, type MediaInventory } from "@/lib/media-library";
 import { Action, Field, Notice } from "@/lib/shared-cms/react";
 import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
 import { SharedMediaLibrary } from "./shared-media-library";
 
-export function MediaPanel({ visible, removalBlocked, onBusyChange, sharedMediaEnabled }: {
+export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExpired, sharedMediaEnabled }: {
   visible: boolean;
   removalBlocked: boolean;
   onBusyChange: (busy: boolean) => void;
+  onSessionExpired: () => void;
   sharedMediaEnabled: boolean;
 }) {
-  const router = useRouter();
   const [inventory, setInventory] = useState<MediaInventory | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -29,11 +28,11 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, sharedMediaE
   const end = useCallback(() => { operation.current = false; setBusy(false); onBusyChange(false); }, [onBusyChange]);
   const reportError = useCallback((failure: unknown, fallback: string, setMessage: (message: string) => void = setError) => {
     if (failure instanceof AdminSessionExpiredError) {
-      router.replace("/admin?expired=1&next=/admin/dashboard");
+      onSessionExpired();
       return;
     }
     setMessage(failure instanceof Error ? failure.message : fallback);
-  }, [router]);
+  }, [onSessionExpired]);
 
   const refresh = useCallback(async () => {
     if (operation.current) return;

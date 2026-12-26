@@ -125,12 +125,21 @@ public delivery; see [storage safeguards](storage.md#shared-delivery-contract).
   and explains source retention and automatic publication after processing.
   Every metadata field is required; choose a unique stable direct-link slug.
 - Transfer feedback distinguishes preparation, byte transfer, confirmation and
-  server processing. Busy transfers block view navigation/sign-out. An uncertain
-  confirmation retains its signed session in memory, locks its source/details,
-  and offers **Retry confirmation**, never a new source upload. Changing between
-  Gallery and Add clip on this same page retains that retry state. Leaving,
-  reloading, signing out or session expiry does **not** add recovery/resume.
-  Browser unload warnings cover unsaved edits, selected sources and active work.
+  server processing. While busy, the dashboard blocks tab changes and sign-out.
+  Otherwise, switching tabs retains the source, entered details, and any pending
+  confirmation. If login expires while you have unsaved work, sign in from the
+  offered link in a new tab, then return and retry.
+- If confirmation is uncertain, **Retry confirmation** uses the same upload
+  session without resending the source. A success response must identify the
+  expected clip. If the upload session can no longer be used, ask an
+  administrator to reconcile the clip before uploading it again. If confirmation
+  succeeded but the gallery did not refresh, retry the gallery refresh.
+- Leaving the dashboard stops local transfer requests and retry waits. A
+  confirmation request already sent can still succeed. The browser does not send
+  cleanup on departure or after confirmation starts. A failed transfer before
+  confirmation can request cleanup and reports when cleanup is unconfirmed.
+  Sign-out warns about unsaved work and uncertain confirmation. Browser unload
+  warnings are best-effort: reloading cannot recover the source or session.
 - Processing/failed clips cannot be published or archived by the editor. Refresh
   to inspect worker progress; failures explain keeping the master and contacting
   the operator rather than uploading a duplicate slug.

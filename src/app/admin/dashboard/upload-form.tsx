@@ -1,16 +1,31 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react";
-import { uploadMultipart } from "@/lib/r2/multipart-upload";
+import { type ChangeEvent, type FormEvent, type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { abortableDelay, uploadMultipart } from "@/lib/r2/multipart-upload";
 import { Action, Field, Notice, Transfer } from "@/lib/shared-cms/react";
 import type { Stage } from "@/lib/shared-cms/core";
-import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
+import { AdminRequestError, AdminSessionExpiredError, expiredAdminPath, requestAdminJson } from "./admin-api";
 import { sourceFileError } from "./gallery-workflow";
 
 type VideoMetadata = { width: number; height: number; duration: number };
 type UploadState = "idle" | "reading" | "preparing" | "uploading" | "confirming" | "success" | "error";
-type PreparedUpload = { session: string; partSize: number; partCount: number };
+type PreparedUpload = Parameters<typeof uploadMultipart>[1] & { slug: string };
+type Confirmation = { kind: "retry"; upload: PreparedUpload } | { kind: "invalid" };
+type UploadPolicy = { busy: boolean; hasWork: boolean };
+export type UploadGuard = {
+  getPolicy: () => UploadPolicy & { confirmationPending: boolean };
+  beginDeparture: () => void;
+  releaseDeparture: () => void;
+};
+
+type UploadLifetime = {
+  operation: AbortController | null;
+  metadataRead: AbortController | null;
+  previewUrl: string;
+  departing: boolean;
+  hasWork: boolean;
+  confirmation: Confirmation | null;
+};
 const busyStates: UploadState[] = ["reading", "preparing", "uploading", "confirming"];
 const refreshingLabel = "Refreshing gallery…";
 
@@ -18,16 +33,31 @@ function slugify(value: string) {
   return value.toLowerCase().replace(/\.[^.]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
-export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }: {
-  onUploaded: () => Promise<void>;
+function preparedUpload(value: unknown, size: number, slug: string): PreparedUpload {
+  if (value && typeof value === "object"
+    && "session" in value && typeof value.session === "string" && value.session
+    && "partSize" in value && typeof value.partSize === "number" && Number.isSafeInteger(value.partSize) && value.partSize > 0
+    && "partCount" in value && value.partCount === Math.ceil(size / value.partSize)) {
+    return { session: value.session, partSize: value.partSize, partCount: value.partCount, slug };
+  }
+  throw new Error("The server did not return a complete upload session.");
+}
+
+function matchesReceipt(receipt: unknown, slug: string) {
+  if (!receipt || typeof receipt !== "object" || !("item" in receipt)) return false;
+  const item = receipt.item;
+  return Boolean(item && typeof item === "object" && "slug" in item && item.slug === slug);
+}
+
+export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible, ref }: {
+  onUploaded: (signal: AbortSignal) => Promise<void>;
   onViewGallery: () => void;
-  onGuardChange: (guard: { busy: boolean; hasWork: boolean }) => void;
+  onGuardChange: (guard: UploadPolicy) => void;
   visible: boolean;
+  ref: Ref<UploadGuard>;
 }) {
-  const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
-  const selectionId = useRef(0);
-  const submitting = useRef(false);
+  const lifetime = useRef<UploadLifetime>({ operation: null, metadataRead: null, previewUrl: "", departing: false, hasWork: false, confirmation: null });
   const selectedFile = useRef<File | null>(null);
   const preview = useRef<HTMLVideoElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -38,31 +68,71 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
   const [message, setMessage] = useState("");
   const [percent, setPercent] = useState<number>();
   const [transferName, setTransferName] = useState("");
-  const [pendingUpload, setPendingUpload] = useState<PreparedUpload | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const busy = busyStates.includes(state) || refreshing;
+  const [departing, setDeparting] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const busy = busyStates.includes(state) || refreshing || departing;
+  const hasWork = touched || Boolean(confirmation);
 
-  useEffect(() => {
-    onGuardChange({ busy, hasWork: touched || Boolean(file) || Boolean(pendingUpload) });
-  }, [busy, touched, file, pendingUpload, onGuardChange]);
+  useLayoutEffect(() => {
+    onGuardChange({ busy, hasWork });
+  }, [busy, hasWork, onGuardChange]);
 
-  useEffect(() => {
-    return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
-  }, [previewUrl]);
+  useLayoutEffect(() => {
+    const owner = lifetime.current;
+    return () => {
+      owner.operation?.abort();
+      owner.metadataRead?.abort();
+      if (owner.previewUrl) URL.revokeObjectURL(owner.previewUrl);
+      owner.operation = null;
+      owner.metadataRead = null;
+      owner.previewUrl = "";
+    };
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    getPolicy: () => ({
+      busy: Boolean(lifetime.current.operation || lifetime.current.metadataRead || lifetime.current.departing),
+      hasWork: lifetime.current.hasWork,
+      confirmationPending: Boolean(lifetime.current.confirmation),
+    }),
+    beginDeparture: () => { lifetime.current.departing = true; setDeparting(true); },
+    releaseDeparture: () => { lifetime.current.departing = false; setDeparting(false); },
+  }));
 
   useEffect(() => {
     if (!visible) preview.current?.pause();
   }, [visible]);
 
-  useEffect(() => () => { selectionId.current++; }, []);
+  function setDraft(value: boolean) {
+    lifetime.current.hasWork = value;
+    setTouched(value);
+  }
+
+  function changeConfirmation(next: Confirmation | null) {
+    lifetime.current.confirmation = next;
+    setConfirmation(next);
+  }
+
+  function changePreview(url: string) {
+    if (lifetime.current.previewUrl) URL.revokeObjectURL(lifetime.current.previewUrl);
+    lifetime.current.previewUrl = url;
+    setPreviewUrl(url);
+  }
 
   async function readVideoMetadata(event: ChangeEvent<HTMLInputElement>) {
+    const owner = lifetime.current;
+    if (owner.operation || owner.departing || owner.confirmation) return;
+    owner.metadataRead?.abort();
+    owner.metadataRead = null;
     const nextFile = event.target.files?.[0] ?? null;
-    const currentSelection = ++selectionId.current;
     selectedFile.current = nextFile;
+    setDraft(true);
     setFile(nextFile);
     setMetadata(null);
-    setPreviewUrl("");
+    changePreview("");
+    setAuthRequired(false);
     setMessage("");
     setPercent(undefined);
     setTransferName(nextFile?.name ?? "");
@@ -78,24 +148,28 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
     const objectUrl = URL.createObjectURL(nextFile);
     const video = document.createElement("video");
     video.preload = "metadata";
+    const controller = new AbortController();
+    owner.metadataRead = controller;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       const dimensions = await new Promise<VideoMetadata>((resolve, reject) => {
+        controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
         timeout = setTimeout(() => reject(new Error("The browser could not read this source in time. Try choosing it again, or use a browser that supports its codec.")), 15_000);
         video.onloadedmetadata = () => resolve({ width: video.videoWidth, height: video.videoHeight, duration: video.duration });
         video.onerror = () => reject(new Error("This browser cannot read the source video. Try a supported MOV/MP4 codec; keep your original master."));
         video.src = objectUrl;
       });
-      if (currentSelection !== selectionId.current) return;
+      controller.signal.throwIfAborted();
       if (!dimensions.width || !dimensions.height) throw new Error("Video dimensions are unavailable. Choose a readable MOV or MP4 source.");
       setMetadata(dimensions);
-      setPreviewUrl(URL.createObjectURL(nextFile));
+      changePreview(URL.createObjectURL(nextFile));
       setState("idle");
     } catch (error) {
-      if (currentSelection !== selectionId.current) return;
+      if (controller.signal.aborted) return;
       setState("error");
       setMessage(error instanceof Error ? error.message : "Could not read this video.");
     } finally {
+      if (owner.metadataRead === controller) owner.metadataRead = null;
       clearTimeout(timeout);
       video.onloadedmetadata = null;
       video.onerror = null;
@@ -107,7 +181,9 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    const owner = lifetime.current;
+    const confirmation = owner.confirmation;
+    if (!visible || owner.operation || owner.metadataRead || owner.departing || confirmation?.kind === "invalid" || state === "success") return;
     const input = event.currentTarget.elements.namedItem("file");
     const source = input instanceof HTMLInputElement ? input.files?.[0] : undefined;
     if (!metadata || !source || source !== selectedFile.current) {
@@ -115,7 +191,9 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
       setMessage("Choose a source video whose dimensions can be read.");
       return;
     }
-    submitting.current = true;
+    const operation = new AbortController();
+    owner.operation = operation;
+    const { signal } = operation;
     const form = event.currentTarget;
     const formData = new FormData(form);
     const details = {
@@ -126,79 +204,98 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
       year: String(formData.get("year") ?? ""),
       width: metadata.width, height: metadata.height,
     };
-    setState(pendingUpload ? "confirming" : "preparing");
+    let prepared = confirmation?.upload;
+    let finalizing = Boolean(prepared);
+    setState(prepared ? "confirming" : "preparing");
+    setAuthRequired(false);
     setPercent(undefined);
-    setMessage(pendingUpload ? "Retrying confirmation with the same upload session. The source will not be sent again." : "Reserving a new source upload…");
+    setMessage(prepared ? "Retrying confirmation with the same upload session. The source will not be sent again." : "Reserving a new source upload…");
 
-    let prepared: PreparedUpload | undefined = pendingUpload ?? undefined;
-    let finalizing = Boolean(pendingUpload);
     try {
       if (!prepared) {
-        prepared = await requestAdminJson<PreparedUpload>("/api/admin/upload", {
+        const response = await requestAdminJson<unknown>("/api/admin/upload", {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ ...details, fileName: source.name, fileSize: source.size }),
+          signal,
         });
+        signal.throwIfAborted();
+        const slug = details.slug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        prepared = preparedUpload(response, source.size, slug);
         setState("uploading");
         setMessage("Sending the archival source directly to R2. Keep this page open.");
-        await uploadMultipart(source, prepared, requestAdminJson, setPercent);
-        setPendingUpload(prepared);
+        await uploadMultipart(source, prepared, requestAdminJson, setPercent, signal);
+        signal.throwIfAborted();
+        changeConfirmation({ kind: "retry", upload: prepared });
       }
       setState("confirming");
       setPercent(undefined);
       setMessage("Verifying the source and adding the clip for playback processing…");
       finalizing = true;
       for (let attempt = 0; ; attempt++) {
+        signal.throwIfAborted();
         try {
-          await requestAdminJson<{ item: unknown }>("/api/admin/upload", {
+          // Recheck ownership after auth. An admitted PUT may commit even if the form leaves.
+          const receipt = await requestAdminJson<unknown>("/api/admin/upload", {
             method: "PUT", headers: { "content-type": "application/json" },
             body: JSON.stringify({ session: prepared.session }),
-          });
+          }, () => signal.throwIfAborted());
+          signal.throwIfAborted();
+          if (!matchesReceipt(receipt, prepared.slug)) throw new Error("The response did not confirm this clip.");
           break;
         } catch (error) {
-          if (attempt >= 2 || error instanceof AdminSessionExpiredError) throw error;
-          await new Promise(resolve => setTimeout(resolve, 2000));
+          signal.throwIfAborted();
+          if (attempt >= 2 || error instanceof AdminSessionExpiredError
+            || error instanceof AdminRequestError && error.status >= 400 && error.status < 500) throw error;
+          await abortableDelay(2000, signal);
         }
       }
       form.reset();
       selectedFile.current = null;
       setFile(null);
-      setPendingUpload(null);
+      changeConfirmation(null);
       setMetadata(null);
-      setPreviewUrl("");
-      setTouched(false);
+      changePreview("");
+      setDraft(false);
       setRefreshing(true);
       setState("success");
       setMessage("Source confirmed. The worker will generate playback and one poster, then publish the clip. Open Gallery and refresh to check progress.");
     } catch (error) {
+      if (signal.aborted) return;
+      let cleanupMessage = "";
       if (prepared && !finalizing) {
-        await requestAdminJson("/api/admin/upload", {
-          method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: prepared.session }),
-        }).catch(() => {});
+        try {
+          const result = await requestAdminJson<{ aborted?: boolean } | null>("/api/admin/upload", {
+            method: "DELETE", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ session: prepared.session }), signal,
+          });
+          cleanupMessage = result?.aborted === true ? " The unfinished upload was removed." : " Cleanup could not be confirmed.";
+        } catch (cleanupError) {
+          if (!signal.aborted && cleanupError instanceof AdminSessionExpiredError) setAuthRequired(true);
+          cleanupMessage = " Cleanup could not be confirmed.";
+        }
       }
-      if (error instanceof AdminSessionExpiredError) {
-        router.replace("/admin?expired=1&next=/admin/dashboard");
-        return;
-      }
+      if (signal.aborted) return;
+      if (error instanceof AdminSessionExpiredError) setAuthRequired(true);
+      if (finalizing && error instanceof AdminRequestError && error.status === 400) changeConfirmation({ kind: "invalid" });
       setState("error");
-      setMessage(`${error instanceof Error ? error.message : "Upload failed."}${finalizing ? " Keep this page open and use Retry confirmation. Do not start another upload: this clip may already have been added." : " Check the connection and details, then retry this upload."}`);
+      setMessage(`${error instanceof Error ? error.message : "Upload failed."}${cleanupMessage}`);
+      owner.operation = null;
       return;
-    } finally {
-      submitting.current = false;
     }
     try {
-      await onUploaded();
+      await onUploaded(signal);
     } catch (error) {
-      if (error instanceof AdminSessionExpiredError) {
-        router.replace("/admin?expired=1&next=/admin/dashboard");
-        return;
+      if (!signal.aborted) {
+        setAuthRequired(error instanceof AdminSessionExpiredError);
+        setMessage("Source confirmed, but the gallery could not be refreshed. Open Gallery and retry loading it; do not upload the source again.");
       }
-      setMessage("Source confirmed, but the gallery could not be refreshed. Open Gallery and retry loading it; do not upload the source again.");
     } finally {
-      setRefreshing(false);
+      if (!signal.aborted) setRefreshing(false);
+      if (owner.operation === operation) owner.operation = null;
     }
   }
 
-  const stage: Stage = state === "error" ? pendingUpload ? "uncertain" : "failed"
+  const stage: Stage = state === "error" ? confirmation ? "uncertain" : "failed"
     : state === "success" ? "processing" : state === "confirming" ? "confirming"
     : state === "uploading" ? "uploading" : state === "idle" ? "ready" : "preparing";
 
@@ -209,8 +306,8 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
         <p className="cms-note">MOV or MP4, up to 5 GiB. The original is kept.</p>
       </div>
       <Notice>Keep this tab open until confirmation. Reloading or signing out prevents retries. The clip publishes automatically after processing.</Notice>
-      <form ref={formRef} onSubmit={submit} onChange={() => setTouched(true)} className="clip-upload" aria-busy={busy}>
-        <fieldset disabled={busy || Boolean(pendingUpload)}>
+      <form ref={formRef} onSubmit={submit} onChange={() => { if (!lifetime.current.departing && !lifetime.current.confirmation) setDraft(true); }} className="clip-upload" aria-busy={busy}>
+        <fieldset disabled={busy || Boolean(confirmation)}>
           <legend>Source video</legend>
           <label className="cms-drop clip-picker" htmlFor="clip-file">
             <strong>Choose the original MOV or MP4</strong>
@@ -223,7 +320,7 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
             <p className="cms-note">Local preview. The poster is generated automatically.</p>
           </div> : null}
         </fieldset>
-        <fieldset className="clip-upload-details" disabled={busy || Boolean(pendingUpload)}>
+        <fieldset className="clip-upload-details" disabled={busy || Boolean(confirmation)}>
           <legend>Gallery details</legend>
           {[
             ["slug", "Direct-link slug", "clip-name"],
@@ -237,17 +334,20 @@ export function UploadForm({ onUploaded, onViewGallery, onGuardChange, visible }
         </fieldset>
         <div className="clip-transfer">
           {transferName ? <Transfer name={transferName} stage={stage} percent={state === "uploading" ? percent : undefined} detail={message || (metadata ? "Source checked locally. Complete the gallery details, then upload." : "Checking source dimensions…")} /> : null}
-          {state === "error" ? <Notice error>{pendingUpload ? "Confirmation is uncertain. Only retry confirmation with the same session below." : message}</Notice> : null}
+          {state === "error" ? <Notice error>{confirmation?.kind === "invalid"
+            ? "Confirmation is uncertain and this upload session cannot be retried. Ask an administrator to reconcile this clip before uploading it again."
+            : confirmation ? "Confirmation is uncertain. Only retry confirmation with the same session below." : message}</Notice> : null}
+          {authRequired ? <Notice><a href={expiredAdminPath} target="_blank" rel="noopener noreferrer" className="clip-link">Sign in in another tab</a>, then return here and retry.</Notice> : null}
           <div className="cms-actions">
             <Action
               type="submit"
               tone="primary"
-              disabled={busy || !metadata || state === "success"}
+              disabled={busy || !metadata || state === "success" || confirmation?.kind === "invalid"}
               loading={busy}
               loadingLabel={refreshing ? refreshingLabel : state === "confirming" ? "Confirming…" : state === "reading" ? "Reading source…" : "Uploading…"}
             >
               <span className="clip-upload-action-label">
-                <span>{pendingUpload ? "Retry confirmation" : "Upload source"}</span>
+                <span>{confirmation ? "Retry confirmation" : "Upload source"}</span>
                 <span className="clip-upload-action-reserve" aria-hidden="true">{refreshingLabel}</span>
               </span>
             </Action>
