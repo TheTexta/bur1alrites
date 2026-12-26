@@ -35,7 +35,10 @@ function closeHttpServer(httpServer) {
 
 async function run(script) {
   if (process.exitCode) return;
-  browserTest = spawn(process.execPath, [script], { stdio: "inherit", env });
+  browserTest = spawn(process.execPath, [script], {
+    stdio: "inherit",
+    env: { ...env, DEX_EVIDENCE_DIR: process.env.DEX_EVIDENCE_DIR },
+  });
   const [code] = await once(browserTest, "exit");
   browserTest = undefined;
   if (!process.exitCode) assert.equal(code, 0, `${script} failed`);
