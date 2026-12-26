@@ -54,6 +54,10 @@ For an existing installation, confirm its migrations rather than reapplying them
 
 ## Checks
 
+`npm run check:features` validates the [feature map](verification/features.json),
+CMS hashes and browser imports. Update `verification/check.mjs` and
+`verification/imports.mjs` together from the infrastructure toolkit.
+
 ```bash
 npm run doctor
 npm run check
@@ -67,7 +71,7 @@ npm run assets:check
 | Command | Scope |
 | --- | --- |
 | `doctor` | Read-only local Node 22+, dependency resolution and lockfile drift checks. No env values, network, installs or repairs. |
-| `check` | ESLint, Next route type generation and TypeScript. |
+| `check` | Feature checks, ESLint, Next route type generation and TypeScript. |
 | `lint:fix` | Apply ESLint's automatic fixes. Pass `-- <path>` to limit the files. |
 | `test` / `test:unit` | All deterministic unit/integration tests, including access, uploads, media processing and retained Worker safeguards. Pass `-- <test path>` to run a subset. |
 | `test:coverage` | Run the same suite with V8 coverage for `src/`. See the terminal summary and `coverage/index.html`. |

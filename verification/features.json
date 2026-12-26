@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "features": [
+    {
+      "id": "gallery.manage-and-play-clips",
+      "name": "Manage and play gallery clips",
+      "journey": "Edit a fixture clip and keep unsaved changes after a failed save. Cancel a reload to retain the selected file, then check that leaving during transfer cancels the active part without starting cleanup. Swipe from the public mobile hero into the gallery, play a clip and open and close its direct-link dialog.",
+      "scripts": ["test:e2e"],
+      "files": [
+        "scripts/test-e2e.mjs",
+        "scripts/test-cms-browser.mjs",
+        "scripts/test-cms-adoption-browser.mjs",
+        "scripts/test-public-browser.mjs",
+        "scripts/lib/cms-browser-fixtures.mjs"
+      ],
+      "covers": ["cms", "media", "public"]
+    }
+  ]
+}
