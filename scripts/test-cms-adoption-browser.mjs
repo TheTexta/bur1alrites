@@ -1,4 +1,3 @@
-// Consumer integration regressions. Run through test:e2e: loopback only, no real Auth/R2.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,11 +16,16 @@ const session = {
   expires_in: 3600, token_type: "bearer", user: { id: "adoption-fixture", app_metadata: { bur1alrites_admin: true } },
 };
 const items = ["alpha", "processing", "failed"].map((slug, index) => ({
-  slug, title: slug === "alpha" ? "Alpha" : slug, extension: "mp4", width: 320, height: 180,
+  id: 101 + index, slug, title: slug === "alpha" ? "Alpha" : slug, extension: "mp4", width: 320, height: 180,
   client: "Fixture client", type: "clip", year: "2026", sort_order: index,
+  updated_at: "2026-12-27T10:12:00.123456+00:00",
   status: index === 0 ? "published" : slug, processing_error: slug === "failed" ? "Synthetic failure" : null,
 }));
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+const galleryPayload = url => {
+  const id = url.searchParams.get("id");
+  return id === null ? { items } : { item: items.find(item => String(item.id) === id) ?? null };
+};
 function deferred() {
   let resolve;
   const promise = new Promise(value => { resolve = value; });
@@ -79,7 +83,7 @@ try {
     }
     if (url.pathname === "/auth/v1/logout") { logoutRequests++; return json(route, {}); }
     if (url.pathname === "/api/admin/me") return mode === "denied" ? json(route, { error: "Synthetic membership denied." }, 403) : json(route, { ok: true });
-    if (url.pathname === "/api/admin/gallery") return json(route, { items });
+    if (url.pathname === "/api/admin/gallery") return json(route, galleryPayload(url));
     return fallback(route);
   });
   const login = await loginContext.newPage();
@@ -93,7 +97,7 @@ try {
     form.requestSubmit(button);
     form.requestSubmit(button);
   });
-  await login.getByRole("button", { name: "Checking...", exact: true }).waitFor();
+  await login.getByRole("button", { name: "Signing in…", exact: true }).waitFor();
   assert.equal(await submit.getAttribute("aria-busy"), "true");
   assert.equal(await submit.getAttribute("aria-disabled"), "true");
   assert.equal(await submit.locator("svg").count(), 1, "Arrow remains visible during auth.");
@@ -123,7 +127,6 @@ try {
   await loginContext.close();
 
   const editorContext = await context();
-  // Hold real synthetic video metadata delivery, not the product's state machine.
   await editorContext.addInitScript(() => {
     const create = document.createElement.bind(document);
     document.createElement = (name, options) => {
@@ -140,18 +143,21 @@ try {
     };
   });
   let saveRequests = 0, prepared = 0, transferred = 0, confirmations = 0;
-  let saveResponse, refreshResponse, uploadSlug;
+  let saveResponse, refreshResponse, uploadedItem;
   const prepareResponse = deferred(), partResponse = deferred(), confirmResponse = deferred(), retryResponse = deferred();
   const sessions = [];
   await editorContext.route("**/*", async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === "/api/admin/gallery" && request.method() === "GET") {
       if (refreshResponse) await refreshResponse.promise;
-      return json(route, { items });
+      return json(route, galleryPayload(url));
     }
     if (url.pathname === "/api/admin/gallery/alpha" && request.method() === "PATCH") {
       saveRequests++;
-      assert.equal(request.postDataJSON().status, "archived");
+      const { expectedId, expectedUpdatedAt, status } = request.postDataJSON();
+      const item = items.find(row => row.slug === "alpha" && row.id === expectedId && row.updated_at === expectedUpdatedAt);
+      if (!item) return json(route, { error: "Clip changed." }, 412);
+      assert.equal(status, "archived");
       await saveResponse.promise;
       return json(route, { error: "Synthetic save refused. Edits retained." }, 409);
     }
@@ -161,7 +167,7 @@ try {
         prepared++;
         assert.equal(data.width, 320);
         assert.equal(data.height, 180);
-        uploadSlug = data.slug;
+        uploadedItem = { ...items[0], id: 104, slug: data.slug, title: data.title, client: data.client, sort_order: items.length, status: "processing" };
         await prepareResponse.promise;
         return json(route, { session: "adoption-same-session", partCount: 1, partSize: 32 * 1024 ** 2 });
       }
@@ -172,7 +178,8 @@ try {
         if (confirmations === 1) await confirmResponse.promise;
         if (confirmations <= 3) return json(route, { error: "Synthetic lost confirmation response." }, 503);
         await retryResponse.promise;
-        return json(route, { item: { slug: uploadSlug, status: "processing" } });
+        items.push(uploadedItem);
+        return json(route, { item: uploadedItem });
       }
     }
     if (url.pathname === "/adoption-part") {
@@ -198,7 +205,12 @@ try {
     const field = page.locator(`[data-gallery-slug="${slug}"]`).getByLabel("Visibility", { exact: true });
     assert.equal(await field.isDisabled(), true);
     assert.equal(await field.evaluate(node => node.readOnly), true);
-    assert.equal(await field.evaluate(node => document.getElementById(node.getAttribute("aria-describedby")).textContent), "Refresh the gallery to check progress.");
+    if (slug === "processing") {
+      assert.equal(await field.evaluate(node => document.getElementById(node.getAttribute("aria-describedby")).textContent), "Select Refresh gallery to check progress.");
+    } else {
+      assert.equal(await field.inputValue(), "Processing failed");
+      assert.equal(await field.getAttribute("aria-describedby"), null);
+    }
   }
   for (const theme of ["light", "dark"]) for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: width >= 768 ? 1000 : 844 });
@@ -224,7 +236,6 @@ try {
     });
     await alpha.getByRole("button", { name: "Saving…", exact: true }).waitFor();
     assert.equal(await save.getAttribute("aria-busy"), "true");
-    // Compare identical scroll positions, not responsive scroll anchoring.
     await page.evaluate(top => window.scrollTo({ top, behavior: "instant" }), scroll);
     const during = await box(save);
     stable(before, during);

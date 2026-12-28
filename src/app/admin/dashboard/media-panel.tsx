@@ -6,8 +6,9 @@ import { Action, Field, Notice } from "@/lib/shared-cms/react";
 import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
 import { SharedMediaLibrary } from "./shared-media-library";
 
-export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExpired, sharedMediaEnabled }: {
+export function MediaPanel({ visible, revision, removalBlocked, onBusyChange, onSessionExpired, sharedMediaEnabled }: {
   visible: boolean;
+  revision: number;
   removalBlocked: boolean;
   onBusyChange: (busy: boolean) => void;
   onSessionExpired: () => void;
@@ -22,7 +23,7 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
   const [filter, setFilter] = useState("all");
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const operation = useRef(false);
-  const requested = useRef(false);
+  const requestedRevision = useRef<number | null>(null);
 
   const begin = useCallback(() => { operation.current = true; setBusy(true); onBusyChange(true); }, [onBusyChange]);
   const end = useCallback(() => { operation.current = false; setBusy(false); onBusyChange(false); }, [onBusyChange]);
@@ -38,6 +39,8 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
     if (operation.current) return;
     begin();
     setError("");
+    setMessage("");
+    setInventory(null);
     setSelected("");
     setConfirmation("");
     try {
@@ -45,18 +48,17 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
       setInventory(result);
       setNeedsRefresh(false);
     } catch (failure) {
-      setInventory(null);
       setNeedsRefresh(true);
       reportError(failure, "Could not inspect media. Refresh to try again.");
     } finally { end(); }
   }, [begin, end, reportError]);
 
   useEffect(() => {
-    if (visible && !requested.current) {
-      requested.current = true;
+    if (visible && requestedRevision.current !== revision) {
+      requestedRevision.current = revision;
       void refresh();
     }
-  }, [visible, refresh]);
+  }, [visible, revision, refresh]);
 
   async function remove(entry: MediaEntry) {
     if (operation.current || removalBlocked || needsRefresh || !entry.deleteToken || confirmation !== mediaConfirmation(entry)) return;
@@ -64,12 +66,13 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
     setError("");
     setMessage("");
     try {
-      await requestAdminJson("/api/admin/media", {
+      const receipt = await requestAdminJson<{ removed?: boolean } | null>("/api/admin/media", {
         method: "DELETE", headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: entry.id, token: entry.deleteToken, confirmation }),
       });
+      if (receipt?.removed !== true) throw new Error("Removal could not be verified.");
       setInventory(current => current ? { ...current, entries: current.entries.filter(item => item.id !== entry.id) } : current);
-      setMessage("Expired incoming original permanently removed. No gallery clip or derivative was changed.");
+      setMessage("Expired upload permanently removed. Gallery clips and playback files are unchanged.");
     } catch (failure) {
       reportError(failure, "Removal could not be verified. Refresh Media before doing anything else.");
     } finally {
@@ -89,13 +92,13 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
         <p className="cms-note">Originals, posters and playback files.</p>
       </div>
       <div className="cms-row">
-        <button type="button" className="cms-link" disabled={busy} onClick={() => { setMessage(""); void refresh(); }}>{busy ? "Inspecting media…" : "Refresh Media"}</button>
+        <button type="button" className="cms-link" disabled={busy} onClick={() => void refresh()}>{busy ? "Inspecting media…" : "Refresh Media"}</button>
         {sharedMediaEnabled ? <a className="clip-link" href="#shared-media-heading">Shared catalogue</a> : null}
       </div>
       {busy ? <Notice>Checking media…</Notice> : null}
       {error ? <Notice error>{error}</Notice> : null}
       {message ? <Notice>{message}</Notice> : null}
-      {needsRefresh ? <Notice>Refresh Media to check the result before trying again.</Notice> : null}
+      {needsRefresh && inventory ? <Notice>Select Refresh Media before removing another file.</Notice> : null}
       {inventory?.deletionEnabled && removalBlocked ? <Notice>Finish edits and uploads before removing files.</Notice> : null}
       {inventory && !inventory.deletionEnabled ? <Notice>Media is view-only.</Notice> : null}
       {inventory ? <div className="cms-toolbar" role="group" aria-label="Filter media">
@@ -111,11 +114,11 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
             <span className="clip-state">{entry.galleryStatus ?? (entry.status === "eligible" ? "Verified unused" : "Protected")}</span>
           </div>
           <p className="cms-note">{entry.reason}</p>
-          <p className="cms-note">{entry.dimensions ? `${entry.dimensions} · ` : ""}{entry.files.length} files · {entry.files.some(file => file.size === null) ? "Total size unavailable" : mediaBytes(entry.files.reduce((sum, file) => sum + (file.size ?? 0), 0))}</p>
+          <p className="cms-note">{entry.dimensions ? `${entry.dimensions} · ` : ""}{entry.files.length} {entry.files.length === 1 ? "file" : "files"} · {entry.files.some(file => file.size === null) ? "Total size unavailable" : mediaBytes(entry.files.reduce((sum, file) => sum + (file.size ?? 0), 0))}</p>
           <div className="cms-actions">
-            {entry.status === "registered" && entry.slug && ["published", "archived"].includes(entry.galleryStatus ?? "") ? <a className="clip-link" href={`/?video=${encodeURIComponent(entry.slug)}`} target="_blank" rel="noopener noreferrer">Open public direct link</a> : null}
-            {entry.originalUrl ? <a className="clip-link" href={entry.originalUrl} target="_blank" rel="noopener noreferrer">Inspect original master</a> : null}
-            {entry.posterUrl ? <a className="clip-link" href={entry.posterUrl} target="_blank" rel="noopener noreferrer">Inspect generated poster</a> : null}
+            {entry.status === "registered" && entry.slug && entry.galleryStatus === "published" ? <a className="clip-link" href={`/?video=${encodeURIComponent(entry.slug)}`} target="_blank" rel="noopener noreferrer">Open public room</a> : null}
+            {entry.originalUrl ? <a className="clip-link" href={entry.originalUrl} target="_blank" rel="noopener noreferrer">Open original</a> : null}
+            {entry.posterUrl ? <a className="clip-link" href={entry.posterUrl} target="_blank" rel="noopener noreferrer">Open poster</a> : null}
             {entry.streamUrl ? <a className="clip-link" href={entry.streamUrl} target="_blank" rel="noopener noreferrer">Inspect playback manifest</a> : null}
           </div>
           <details>
@@ -132,7 +135,7 @@ export function MediaPanel({ visible, removalBlocked, onBusyChange, onSessionExp
           {entry.status === "eligible" ? <div>
             {selected !== entry.id ? <Action disabled={busy || removalBlocked || needsRefresh || !entry.deleteToken} onClick={() => { setSelected(entry.id); setConfirmation(""); }}>Review permanent removal</Action> : (
               <form className="cms-stack media-removal" onSubmit={event => { event.preventDefault(); void remove(entry); }}>
-                <p>This permanently deletes the expired incoming original listed above. There is no undo. No final master, poster or playback derivative exists for this upload.</p>
+                <p>This permanently deletes the expired upload shown above. You can’t undo this. No final master, poster or playback files exist for this upload.</p>
                 <Field label="Deletion confirmation" hint={`Type exactly: ${mediaConfirmation(entry)}`}>
                   <input autoFocus value={confirmation} disabled={busy || removalBlocked} autoComplete="off" spellCheck={false} onChange={event => setConfirmation(event.target.value)} />
                 </Field>

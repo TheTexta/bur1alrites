@@ -6,7 +6,7 @@ import type { Asset, MediaList } from "@/lib/dextery-media/dextery-media";
 import { attachHlsStream } from "@/lib/hls-stream";
 import { mediaBytes } from "@/lib/media-library";
 import { Action, Field, Notice } from "@/lib/shared-cms/react";
-import { requestAdminJson } from "./admin-api";
+import { AdminSessionExpiredError, requestAdminJson } from "./admin-api";
 
 const assetsPath = "/api/admin/dextery-media/assets";
 const pageSize = 24;
@@ -41,6 +41,8 @@ function SharedVideoPreview({ asset, reportError }: { asset: Asset; reportError:
       } catch (failure) {
         if (!signal.aborted) {
           reportError(failure, message, setError);
+          if (failure instanceof AdminSessionExpiredError) setError("Sign in again, then reopen the preview.");
+          setLoading(false);
           request.abort();
         }
       } finally {

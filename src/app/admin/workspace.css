@@ -55,7 +55,6 @@
 .cms .clip-upload-action-reserve { visibility: hidden; }
 .cms .clip-local-preview { display: block; width: 100%; max-height: 24rem; background: #000; }
 .cms .clip-file-details { margin-block: 1rem; }
-.cms .clip-poster-note { margin-top: -.5rem; }
 .cms [aria-busy="true"] { cursor: progress; }
 .cms .media-entry { overflow-wrap: anywhere; }
 .cms .media-entry summary { cursor: pointer; min-height: 2.75rem; align-content: center; }

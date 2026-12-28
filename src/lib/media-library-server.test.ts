@@ -87,7 +87,7 @@ describe("editor-owned media inventory", () => {
     });
     expect(result.entries[0].files).toHaveLength(4);
     expect(result.entries[0].deleteToken).toBeUndefined();
-    if (status === "archived") expect(result.entries[0].reason).toContain("public direct links");
+    if (status === "archived") expect(result.entries[0].reason).toContain("Media file URLs stay public");
   });
   it("protects registered clips even when storage is missing", async () => {
     mock.fetch.mockImplementation(async () => gallery([row()]));

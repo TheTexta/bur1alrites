@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { uploadMultipart } from "./multipart-upload";
 
-function transport(fail: (part: number, attempt: number) => boolean) {
+function transport(fail: (part: number, attempt: number) => boolean, etag: string | null = '"etag"') {
   let active = 0; let maximum = 0; let aborts = 0;
   const attempts = new Map<number, number>();
   class Xhr {
@@ -9,7 +9,7 @@ function transport(fail: (part: number, attempt: number) => boolean) {
     onload?: () => void; onerror?: () => void; onabort?: () => void;
     status = 200; part = 0; stopped = false;
     open(_method: string, url: string) { this.part = Number(url); }
-    getResponseHeader() { return '"etag"'; }
+    getResponseHeader() { return etag; }
     send(blob: Blob) {
       active++; maximum = Math.max(maximum, active);
       const attempt = (attempts.get(this.part) ?? 0) + 1; attempts.set(this.part, attempt);
@@ -32,6 +32,13 @@ function transport(fail: (part: number, attempt: number) => boolean) {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("browser multipart transfer", () => {
+  it("distinguishes a successful part with no readable ETag from a lost connection", async () => {
+    vi.useFakeTimers();
+    const mock = transport(() => false, null);
+    const transfer = uploadMultipart(new File(["tiny"], "clip.mp4"), { session: "session", partSize: 4, partCount: 1 }, mock.request, () => {});
+    await Promise.all([expect(transfer).rejects.toMatchObject({ reason: "missing-etag" }), vi.runAllTimersAsync()]);
+  });
+
   it("discards a late signed part and never opens an XHR after cancellation", async () => {
     const mock = transport(() => false);
     const signing = Promise.withResolvers<unknown>();

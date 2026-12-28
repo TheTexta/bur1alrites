@@ -1,7 +1,5 @@
 import type { AdminGalleryItem } from "@/lib/gallery";
 
-// The existing server supports adjacent moves only. A drop uses that same guarded
-// RPC in order; each response is authoritative and a failure stops further moves.
 export async function moveToPosition(
   items: AdminGalleryItem[],
   slug: string,

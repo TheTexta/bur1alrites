@@ -16,12 +16,16 @@ export type GalleryItem = {
 };
 
 export type AdminGalleryItem = GalleryItem & {
+  id: number;
+  updated_at: string;
   status: GalleryStatus;
   sort_order: number;
   processing_error: string | null;
 };
 
-type GalleryRow = AdminGalleryItem & { id: number; created_at: string; upload_session_id?: string | null };
+type GalleryRow = AdminGalleryItem & { created_at: string; upload_session_id?: string | null };
+
+const ADMIN_GALLERY_COLUMNS = "id,slug,extension,width,height,title,client,type,year,status,sort_order,processing_error,created_at,updated_at";
 
 export class GalleryRequestError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -48,8 +52,6 @@ async function galleryRequest(path: string, init?: RequestInit) {
   });
 }
 
-// Read public fields and eligibility in the same snapshot. A slug may be
-// withdrawn or republished independently of the application's lifecycle.
 export async function listPublicGalleryItems(): Promise<GalleryItem[]> {
   const response = await galleryRequest(
     "gallery_items?select=slug,extension,width,height,title,client,type,year&status=eq.published&order=sort_order.asc,created_at.asc",
@@ -61,7 +63,7 @@ export async function listPublicGalleryItems(): Promise<GalleryItem[]> {
 export async function listGalleryItems(options?: { publishedOnly?: boolean }) {
   const status = options?.publishedOnly ? "&status=eq.published" : "";
   const response = await galleryRequest(
-    `gallery_items?select=slug,extension,width,height,title,client,type,year,status,sort_order,processing_error,created_at&order=sort_order.asc,created_at.asc${status}`,
+    `gallery_items?select=${ADMIN_GALLERY_COLUMNS}&order=sort_order.asc,created_at.asc${status}`,
   );
 
   if (!response.ok) {
@@ -69,23 +71,36 @@ export async function listGalleryItems(options?: { publishedOnly?: boolean }) {
     throw new Error(`Could not read gallery items: ${response.status}`);
   }
 
-  return (await response.json()) as GalleryRow[];
+  return (await response.json()) as AdminGalleryItem[];
+}
+
+export async function getGalleryItemById(id: number): Promise<AdminGalleryItem | null> {
+  const response = await galleryRequest(`gallery_items?select=${ADMIN_GALLERY_COLUMNS}&id=eq.${id}&limit=1`);
+  if (!response.ok) throw new GalleryRequestError("Could not read gallery item.", response.status);
+
+  const rows: unknown = await response.json();
+  if (!Array.isArray(rows) || rows.length > 1 || (rows.length === 1 && rows[0]?.id !== id)) {
+    throw new Error("Invalid gallery lookup response.");
+  }
+  return rows[0] ?? null;
 }
 
 type GalleryItemUpdate = Partial<Pick<GalleryItem, "title" | "client" | "type" | "year">> & {
   status?: Extract<GalleryStatus, "published" | "archived">;
 };
 
-export async function updateGalleryItem(slug: string, values: GalleryItemUpdate) {
+export async function updateGalleryItem(slug: string, values: GalleryItemUpdate, expectedUpdatedAt?: string, expectedId?: number) {
+  const identity = expectedId === undefined ? "" : `&id=eq.${expectedId}`;
   const eligibleStatus = values.status ? "&status=in.(published,archived)" : "";
-  const response = await galleryRequest(`gallery_items?slug=eq.${encodeURIComponent(slug)}${eligibleStatus}`, {
+  const version = expectedUpdatedAt ? `&updated_at=eq.${encodeURIComponent(expectedUpdatedAt)}` : "";
+  const response = await galleryRequest(`gallery_items?select=${ADMIN_GALLERY_COLUMNS}&slug=eq.${encodeURIComponent(slug)}${identity}${eligibleStatus}${version}`, {
     method: "PATCH",
     headers: { Prefer: "return=representation" },
     body: JSON.stringify(values),
   });
 
   if (!response.ok) throw new GalleryRequestError("Could not update gallery item.", response.status);
-  return (await response.json()) as GalleryRow[];
+  return (await response.json()) as AdminGalleryItem[];
 }
 
 export async function createGalleryItem(item: GalleryItem) {
@@ -150,8 +165,6 @@ export async function reserveGalleryUpload(sessionId: string, item: GalleryItem)
   return ((await response.json()) as GalleryRow[])[0];
 }
 
-// Default-off rollout gate, server-only. A lost enqueue response is retried by
-// the existing finalization retry, with the same durable upload identity.
 export async function enqueueGalleryProcessing(sessionId: string) {
   if (process.env.HLS_JOBS_ENABLED !== "true") return;
   const response = await galleryRequest("rpc/enqueue_gallery_processing", {

@@ -17,6 +17,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ slug:
     return NextResponse.json({ error: "A valid update is required." }, { status: 400 });
   }
 
+  const expectedId: unknown = body.expectedId;
+  if (expectedId !== undefined && (typeof expectedId !== "number" || !Number.isSafeInteger(expectedId) || expectedId <= 0)) {
+    return NextResponse.json({ error: "Invalid gallery item ID." }, { status: 400 });
+  }
+  const expectedUpdatedAt: unknown = body.expectedUpdatedAt;
+  if ((expectedId !== undefined && expectedUpdatedAt === undefined)
+    || (expectedUpdatedAt !== undefined && (typeof expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(expectedUpdatedAt))))) {
+    return NextResponse.json({ error: "Invalid gallery version." }, { status: 400 });
+  }
   const values: {
     title?: string;
     client?: string;
@@ -47,8 +56,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ slug:
 
   const { slug } = await context.params;
   try {
-    const [item] = await updateGalleryItem(slug, values);
+    const [item] = await updateGalleryItem(slug, values, expectedUpdatedAt, expectedId);
     if (!item) {
+      if (expectedUpdatedAt) return NextResponse.json({ error: "The clip changed or is unavailable." }, { status: 412 });
       return NextResponse.json(
         { error: values.status ? "Processing and failed clips cannot be published or archived." : "Gallery item not found." },
         { status: values.status ? 409 : 404 },
