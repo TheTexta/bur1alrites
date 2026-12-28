@@ -120,10 +120,11 @@ async function checkGalleryFocus(page) {
   await page.waitForFunction(() => window.__getSceneQualityTelemetry?.().videos.hero?.mediaTime > 0);
   const alpha = page.getByRole("button", { name: /^Open Alpha,/ });
   await alpha.evaluate(target => target.scrollIntoView({ block: "center" }));
+  await page.waitForFunction(() => window.__rise?.scrollY === window.scrollY && window.scrollY > 0);
   const { x, y, width, height } = await alpha.boundingBox();
   // The WebGL thumbnail starts above its HTML slot while the camera settles.
   const target = { x: x + width / 2, y: y + height / 4 };
-  await page.mouse.move(target.x, target.y);
+  await page.mouse.move(target.x, target.y, { steps: 6 });
   await page.waitForFunction(() => document.documentElement.style.cursor === "pointer");
   await page.waitForFunction(() => window.detachedPlayCalls.some(video =>
     video !== window.detachedPlayCalls[0] && !video.paused && video.currentTime > 0));
@@ -136,6 +137,7 @@ async function checkGalleryFocus(page) {
     return calls.filter(media => media !== hero).length;
   });
   const playsBeforeClose = await previewPlayCount();
+  await page.mouse.move(3, 4);
   await alphaRoom.getByRole("button", { name: "Close", exact: true }).click();
   await alphaRoom.waitFor({ state: "detached" });
   await page.mouse.move(3, 4);
@@ -271,6 +273,8 @@ try {
   assert.equal(hint.top, close.top, "Instructions align with Close.");
   const pauseButton = room.getByRole("button", { name: "Pause", exact: true });
   const playButton = room.getByRole("button", { name: "Play", exact: true });
+  await scene.keyboard.press("Tab");
+  assert(await closeButton.evaluate(button => button.matches(":focus-visible")));
   await pauseButton.click();
   await playButton.waitFor();
   assert(await scene.evaluate(() => !document.pointerLockElement && document.querySelector("dialog video").paused));
