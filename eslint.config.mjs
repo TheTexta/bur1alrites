@@ -24,11 +24,9 @@ const eslintConfig = defineConfig([
     rules: {
       "@typescript-eslint/await-thenable": "error",
       "@typescript-eslint/no-floating-promises": ["error", { checkThenables: true }],
-      // React handlers can own their async error handling; keep checks on other void callbacks.
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
     },
   },
-  // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",

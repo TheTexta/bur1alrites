@@ -7,8 +7,8 @@ async function loadEnvFile(path) {
       const match = line.match(/^\s*([A-Z0-9_]+)=(.*)\s*$/);
       if (match && !process.env[match[1]]) process.env[match[1]] = match[2];
     }
-  } catch {
-    // Environment variables may already be supplied by the shell or host.
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
   }
 }
 

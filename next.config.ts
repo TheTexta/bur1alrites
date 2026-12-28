@@ -20,7 +20,7 @@ const nextConfig: NextConfig = {
     loaderFile: "./src/lib/media/image-loader.ts",
     qualities: [72, 75],
     remotePatterns: mediaImageRemotePattern(),
-    minimumCacheTTL: 60 * 60 * 24 * 30, // 1 month (30 days)
+    minimumCacheTTL: 60 * 60 * 24 * 30,
   },
 };
 

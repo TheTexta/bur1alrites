@@ -6,8 +6,6 @@ loadEnvConfig(process.cwd());
 const account = process.env.CLOUDFLARE_ACCOUNT_ID; const token = process.env.CLOUDFLARE_API_TOKEN;
 if (!account || !token) throw new Error('Cloudflare account ID and API token are required for setup.');
 const apply = process.argv.includes('--apply');
-// The shared Worker is published from the dedicated infrastructure repository.
-// --bucket-only remains accepted for compatibility with earlier setup commands.
 if (process.argv.includes('--replace-unused-vercel')) throw new Error('Shared Worker DNS and routes are owned by dextery-infrastructure.');
 async function api(path, init = {}) {
   const response = await fetch(`https://api.cloudflare.com/client/v4/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(init.headers ?? {}) } });

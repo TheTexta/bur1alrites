@@ -3,16 +3,12 @@
 A video portfolio built with Next.js, React and Three.js. Supabase provides
 authentication and gallery metadata; Cloudflare R2 stores media.
 
-- Responsive gallery with desktop hover previews, intent-only mobile previews and adaptive HLS playback.
-- Full video rooms with direct links at `/?video=<slug>`.
-- An authenticated editor for uploads, metadata, ordering and archive visibility.
-- A navigation bridge for previews embedded in the parent portfolio at `dextery.dev`.
-
 ## Requirements
 
 - Node.js 22 or later and npm.
 - A configured Supabase Auth/Postgres project, R2 bucket and HTTPS media delivery.
-- FFmpeg is required only for the separate [media worker](media-worker/README.md).
+- FFmpeg for browser tests and the [media worker](media-worker/README.md).
+  Browser tests also require Playwright Chromium. The worker needs `ffprobe`.
 
 ## Local development
 
@@ -31,63 +27,31 @@ environment, and never put service-role or R2 secrets in `NEXT_PUBLIC_*` variabl
 npm run dev
 ```
 
-Open `http://localhost:3000`; admin sign-in is at `/admin`.
-The shared admin masthead exposes View site, Appearance and Sign out under
-**Account**; gallery/upload navigation remains directly available.
-The admin footer links to Dexter Young's portfolio in a new tab.
-The **Media** section inspects editor-managed R2 originals and derivatives.
-Registered clips (including archived direct-link clips) remain protected;
-only verified expired, unregistered incoming uploads have a supported removal
-path, disabled by default. See [Media safeguards](docs/admin-gallery.md#media-inventory-and-permanent-removal-local-preparation).
-For an existing installation, confirm its migrations rather than reapplying them.
-
-## Architecture
-
-- `src/app/` contains the App Router UI, HTML/Three.js rendering and admin API.
-- `src/lib/` owns gallery access, media URLs, HLS and the shared preview lifecycle.
-- `supabase/migrations/` defines gallery schema, reservations and access policies.
-  Server APIs default to the site-specific admin claim before service-role writes;
-  optional server-only shadow/shared membership rollout is documented below.
-- `media-worker/` processes archival masters separately from the web application.
-- `cloudflare-assets/` retains the shared delivery Worker's historical source.
-  Publishing belongs to `TheTexta/dextery-infrastructure`, not this checkout.
+Open `http://localhost:3000`. Sign in at `/admin`. See the
+[editor guide](docs/admin-gallery.md) for access, upload recovery, and removal approvals.
+Published rooms open at `/?video=<slug>`. Archiving hides the room but leaves
+existing media file URLs public.
 
 ## Checks
+
+Use a separate checkout with dependencies installed and no Next `.env` files
+other than `.env.example`. Run these commands in order because the build and
+browser server share `.next`:
+
+```bash
+npm run doctor
+npm run verify
+npm run test:e2e
+```
+
+`verify` runs `check:features`, lint, type checks, Vitest, and the offline production build.
+`test:e2e` starts its own local fixture server. Both use dummy settings for Next.
+They do not isolate the network. Run `npm run test:coverage` for Vitest coverage
+of `src/`. Browser interactions are separate.
 
 `npm run check:features` validates the [feature map](verification/features.json),
 CMS hashes and browser imports. Update `verification/check.mjs` and
 `verification/imports.mjs` together from the infrastructure toolkit.
-
-```bash
-npm run doctor
-npm run check
-npm test
-npm run test:coverage
-npm run test:e2e
-npm run verify
-npm run assets:check
-```
-
-| Command | Scope |
-| --- | --- |
-| `doctor` | Read-only local Node 22+, dependency resolution and lockfile drift checks. No env values, network, installs or repairs. |
-| `check` | Feature checks, ESLint, Next route type generation and TypeScript. |
-| `lint:fix` | Apply ESLint's automatic fixes. Pass `-- <path>` to limit the files. |
-| `test` / `test:unit` | All deterministic unit/integration tests, including access, uploads, media processing and retained Worker safeguards. Pass `-- <test path>` to run a subset. |
-| `test:coverage` | Run the same suite with V8 coverage for `src/`. See the terminal summary and `coverage/index.html`. |
-| `test:e2e` | Starts its own loopback Next server and fixture-only database, then checks the CMS, mobile swiping from the WebGL hero into the gallery, playback and navigation. Requires installed Playwright Chromium and FFmpeg. |
-| `verify` | `check`, all unit/integration tests and `build:offline`. Browser tests remain a separate command. |
-
-Lint fails on warnings and uses TypeScript types to catch
-unhandled or misused promises. React JSX callbacks can handle their own async
-errors. Coverage is diagnostic; browser tests cover interactions separately.
-
-`build:offline` uses sanitized dummy configuration and Webpack, disables telemetry,
-and refuses any Next `.env` files (except `.env.example`) instead of touching
-them. Run it and `test:e2e` in a clean checkout/worktree with dependencies already
-available. Neither command installs packages, deploys, uses production credentials
-or mutates shared services. Builds/dev servers write local `.next` output and need
-adequate disk space; they are not a network sandbox.
 
 [Verify](.github/workflows/ci.yml) runs on pushes and pull requests. The `offline`
 job runs `verify` and fixture browser tests with Chromium and FFmpeg, without
@@ -100,15 +64,10 @@ the `Checked out recovery revision` log matches the missed commit. The GitHub
 dispatch is associated with `main`, while the browser fixtures run on the
 supplied revision.
 
-The public gallery reads published items and their descriptions in a single
-uncached query, so edits, withdrawals and worker publications are visible on
-the next successful server read. Gallery read errors
-fail closed rather than displaying a hard-coded historical catalogue. Existing
-delivery objects/direct URLs are not revoked by this application-level filtering;
-archiving remains gallery withdrawal, not privacy or media deletion.
+`npm run assets:check` compiles the historical Worker. Only
+`TheTexta/dextery-infrastructure` publishes `dextery-assets`.
 
-`assets:check` compiles the retained Worker without deploying. To check and serve
-the production application locally, with configuration in place:
+To serve a production build locally with the intended configuration:
 
 ```bash
 npm run build
