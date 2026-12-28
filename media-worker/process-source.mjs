@@ -61,7 +61,6 @@ function matchesSourceSnapshot(actual, expected) {
     actual.Metadata?.["hls-source-version"] === expected.Metadata["hls-source-version"]);
 }
 
-// Import-safe streaming adapter, shared by the real worker and offline tests.
 export function createSourceDownloader({ getObject, createWriteStream, pipeline }) {
   return async function downloadObject(objectPath, destinationPath, expectedSource) {
     const pinned = expectedSource !== undefined;
@@ -92,8 +91,6 @@ function buildMasterPlaylist(variants, version, frameRate) {
   return `${lines.join("\n")}\n`;
 }
 
-// Importing this module does not load environment files, start a poller, or perform IO.
-// Production supplies real effects; offline tests supply an in-memory adapter.
 export function createSourceProcessor({
   headObject, readObjectIfPresent, downloadObject, uploadObject, updateCatalogStatus,
   inspectVideo, encodeVariant, createPoster, statfs, tmpdir, mkdtemp, mkdir,

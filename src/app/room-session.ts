@@ -1,12 +1,11 @@
 import { Euler, MathUtils, Vector3, type PerspectiveCamera } from "three";
-import { FLOOR_SIZE, FLOOR_Y, SCREEN_Z } from "./scene-layout";
+import { FLOOR_SIZE, SCREEN_Z } from "./scene-layout";
 
 const WALK_KEYS: Record<string, "forward" | "back" | "left" | "right"> = {
   KeyW: "forward", ArrowUp: "forward", KeyS: "back", ArrowDown: "back",
   KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right",
 };
 
-// Owned above the Suspense-driven rig. Only frame consumers mutate position/recentering.
 export function createRoomSession(setOpen: (open: boolean) => void) {
   const keys = { forward: false, back: false, left: false, right: false };
   const look = { yaw: 0, pitch: 0, locked: false, recentering: false };
@@ -23,7 +22,7 @@ export function createRoomSession(setOpen: (open: boolean) => void) {
   let browser: { window: Window; document: Document } | null = null;
   let onWalking: (walking: boolean) => void = () => {};
   let disconnect = () => {};
-  let unbind = () => {};
+  let requestExploration: (() => void) | null = null;
 
   const resetKeys = () => {
     keys.forward = keys.back = keys.left = keys.right = false;
@@ -65,7 +64,6 @@ export function createRoomSession(setOpen: (open: boolean) => void) {
       if (motion.lengthSq() > 0) position.addScaledVector(motion.normalize(), 16 * delta);
       position.x = MathUtils.clamp(position.x, -(FLOOR_SIZE / 2 - 14), FLOOR_SIZE / 2 - 14);
       position.z = MathUtils.clamp(position.z, SCREEN_Z + 1, SCREEN_Z + 72);
-      position.y = FLOOR_Y + 5;
       camera.position.copy(position);
       camera.rotation.set(pitch, yaw, 0, "YXZ");
       return true;
@@ -77,18 +75,30 @@ export function createRoomSession(setOpen: (open: boolean) => void) {
     },
     close,
     releaseControls,
+    explore() {
+      requestExploration?.();
+    },
     connect(host: { window: Window; document: Document }, walking: (value: boolean) => void) {
       disconnect();
       browser = host;
       onWalking = walking;
+      const ownsPointer = () => canvas !== null && host.document.pointerLockElement === canvas;
+      const isExploring = () => active && controlsEnabled && look.locked && ownsPointer();
       const setKey = (event: KeyboardEvent, pressed: boolean) => {
         const action = WALK_KEYS[event.code];
-        if (active && controlsEnabled && action) keys[action] = pressed;
+        if (action && isExploring()) keys[action] = pressed;
       };
-      const down = (event: KeyboardEvent) => setKey(event, true);
+      const down = (event: KeyboardEvent) => {
+        if (event.key === "Escape" && ownsPointer()) {
+          event.preventDefault();
+          host.document.exitPointerLock();
+          return;
+        }
+        setKey(event, true);
+      };
       const up = (event: KeyboardEvent) => setKey(event, false);
       const move = (event: MouseEvent) => {
-        if (!active || !controlsEnabled || !look.locked || !canvas || host.document.pointerLockElement !== canvas) return;
+        if (!isExploring()) return;
         look.yaw -= event.movementX * 0.0022;
         look.pitch = MathUtils.clamp(look.pitch - event.movementY * 0.0022, -1.4, 1.4);
       };
@@ -128,7 +138,6 @@ export function createRoomSession(setOpen: (open: boolean) => void) {
       return () => { close(); disconnect(); };
     },
     bind(element: HTMLCanvasElement, nextCamera: PerspectiveCamera) {
-      unbind();
       controlsEnabled = true;
       if (canvas !== element) {
         controlGeneration += 1;
@@ -136,32 +145,25 @@ export function createRoomSession(setOpen: (open: boolean) => void) {
       }
       canvas = element;
       camera = nextCamera;
-      const click = () => {
-        if (!active || !controlsEnabled || browser?.document.pointerLockElement === element) return;
-        const ownerDocument = browser?.document;
+      const request = () => {
+        if (!active || !controlsEnabled || !browser || browser.document.pointerLockElement || !element.requestPointerLock) return;
+        const ownerDocument = browser.document;
         const generation = controlGeneration;
         requestedGeneration = generation;
-        // Handoffs invalidate pending acquisitions even while the room remains open.
-        Promise.resolve(element.requestPointerLock() as unknown).then(() => {
+        Promise.resolve(element.requestPointerLock()).then(() => {
           const stale = !active || !controlsEnabled || generation !== controlGeneration;
           const newerRequest = requestedGeneration !== generation;
-          if (stale && !newerRequest && ownerDocument?.pointerLockElement === element) ownerDocument.exitPointerLock();
+          if (stale && !newerRequest && ownerDocument.pointerLockElement === element) ownerDocument.exitPointerLock();
         }).catch(() => {});
       };
-      element.addEventListener("click", click);
-      let bound = true;
-      const release = () => {
-        if (!bound) return;
-        bound = false;
-        element.removeEventListener("click", click);
-        // Retain the owned canvas/pose across internal rig remounts; close owns unlocking.
+      requestExploration = request;
+      return () => {
+        if (requestExploration === request) requestExploration = null;
       };
-      unbind = release;
-      return release;
     },
     dispose() {
       close();
-      unbind();
+      requestExploration = null;
       disconnect();
       canvas = null;
       camera = null;

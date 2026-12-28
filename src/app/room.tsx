@@ -6,7 +6,6 @@ import * as THREE from "three";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 
-import { attachHlsStream } from "@/lib/hls-stream";
 import {
   registerSceneVideoTelemetry,
   type ScenePerformanceSource,
@@ -17,34 +16,22 @@ import { CEILING_Y, FLOOR_SIZE, FLOOR_Y, SCREEN_Z, type ScreenLayout } from "./s
 // Required once before any RectAreaLight can shade correctly.
 RectAreaLightUniformsLib.init();
 
-// Tints the mirrored render, keeping the reflection darker than the screen itself.
 const FLOOR_TINT = 0x4c5a5e;
-// Dark and rough so the screen's RectAreaLight reads as the only real light source in the room.
 const WALL_COLOR = 0x141414;
 const SCREEN_LIGHT_INTENSITY = 26;
-// Dark footage still throws some light, so the room never goes fully black.
 const SCREEN_LIGHT_FLOOR = 0.02;
-// The video is downscaled before reading pixels back to the CPU for the screen light.
 const SAMPLE_SIZE = 8;
 const LIGHT_EASE = 0.15;
-// Additive highlight boost: scales with color^HIGHLIGHT_POWER, so near-black pixels get
-// almost nothing added while bright pixels get pushed past Bloom's threshold.
 const HIGHLIGHT_GAIN = 2.5;
 const HIGHLIGHT_POWER = 3.0;
-// Grain is zero-mean, but negative offsets clip at black while positive ones don't - net lifting
-// shadows. This curve darkens back down below SHADOW_KNEE only, leaving highlights/bloom alone.
 const SHADOW_KNEE = 0.10;
 const SHADOW_DARKEN = 0.015;
-// Enough tessellation for the luminance displacement to read as relief rather than facets.
 const SCREEN_SEGMENTS = 180;
 export const SCREEN_DISPLACEMENT = 1.6;
-// Tap radius in UV units; smooths the relief so fine video detail and grain stop rippling the mesh.
 const SCREEN_DISPLACEMENT_BLUR = 0.02;
-// Cursor pressure is a soft radial multiplier over the luminance displacement.
 const POINTER_DISPLACEMENT_RADIUS = 0.5;
 const POINTER_DISPLACEMENT_STRENGTH = 0.9;
 const POINTER_DISPLACEMENT_EASE = 14;
-// A click emits one expanding ring from the pointer's position on the video plane.
 const SPLASH_DISPLACEMENT_RADIUS = 5.0;
 const SPLASH_DISPLACEMENT_WIDTH = 0.08;
 const SPLASH_DISPLACEMENT_STRENGTH = 2.2;
@@ -85,7 +72,6 @@ export function RoomShell() {
 
   return (
     <group>
-      {/* Normal faces down, into the room. */}
       <mesh position={[0, CEILING_Y, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <planeGeometry args={[FLOOR_SIZE, FLOOR_SIZE]} />
         <meshStandardMaterial color={WALL_COLOR} roughness={1} metalness={0} />
@@ -108,37 +94,31 @@ export function RoomShell() {
 }
 
 export function ScreenPanel({
-  manifestUrl,
+  media,
+  onScreenClick,
   layout,
   displaced = false,
   displacementProgressRef,
-  playing,
   segments = SCREEN_SEGMENTS,
   displacementDirections = 8,
   lightSampleInterval = 4,
-  preferNativeHls = false,
-  lowBandwidth = false,
   telemetrySource,
 }: {
-  manifestUrl: string;
+  media: HTMLVideoElement;
+  onScreenClick?: () => void;
   layout: ScreenLayout;
   displaced?: boolean;
   displacementProgressRef?: React.RefObject<number>;
-  playing?: boolean;
   segments?: number;
   displacementDirections?: number;
   lightSampleInterval?: number | null;
-  preferNativeHls?: boolean;
-  lowBandwidth?: boolean;
   telemetrySource?: ScenePerformanceSource;
 }) {
   const meshRef = useRef<THREE.Mesh>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const textureRef = useRef<THREE.VideoTexture | null>(null);
+  const posterRef = useRef<THREE.Texture<HTMLImageElement> | null>(null);
   const lightRef = useRef<THREE.RectAreaLight>(null);
   const samplerRef = useRef<CanvasRenderingContext2D | null>(null);
   const frameRef = useRef(0);
-  const shouldPlayRef = useRef(playing ?? true);
   const pointerActiveRef = useRef(false);
   const pointerNdcRef = useRef(new THREE.Vector2());
   const pendingSplashNdcRef = useRef<THREE.Vector2 | null>(null);
@@ -154,14 +134,6 @@ export function ScreenPanel({
   const interactionPoint = useMemo(() => new THREE.Vector3(), []);
   const pointerUv = useMemo(() => new THREE.Vector2(), []);
   const splashUv = useMemo(() => new THREE.Vector2(), []);
-
-  useEffect(() => {
-    shouldPlayRef.current = playing ?? true;
-    const video = videoRef.current;
-    if (!video) return;
-    if (shouldPlayRef.current) void video.play().catch(() => {});
-    else video.pause();
-  }, [playing]);
 
   useEffect(() => {
     if (!displaced) return;
@@ -223,69 +195,23 @@ export function ScreenPanel({
     };
   }, [lightSampleInterval]);
 
-  // Owns the <video>/HLS lifecycle only, so quality changes that only affect the shader
-  // (displacementDirections) never tear down and restart the stream.
   useEffect(() => {
-    const video = document.createElement("video");
-    video.muted = true;
-    video.loop = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.crossOrigin = "anonymous";
-    videoRef.current = video;
-    const unregisterTelemetry = telemetrySource
-      ? registerSceneVideoTelemetry(telemetrySource, video)
-      : () => {};
-
-    const texture = new THREE.VideoTexture(video);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    textureRef.current = texture;
-
-    let controller: Awaited<ReturnType<typeof attachHlsStream>> | null = null;
-    let cancelled = false;
-    const abort = new AbortController();
-
-    void attachHlsStream(video, manifestUrl, {
-      startLevel: 0,
-      preferNative: preferNativeHls,
-      lowBandwidth,
-      signal: abort.signal,
-    })
-      .then((nextController) => {
-        if (cancelled) {
-          nextController.destroy();
-          return;
-        }
-        controller = nextController;
-        if (shouldPlayRef.current) void video.play().catch(() => {});
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-      abort.abort();
-      unregisterTelemetry();
-      controller?.destroy();
-      texture.dispose();
-      textureRef.current = null;
-      videoRef.current = null;
-    };
-  }, [manifestUrl, preferNativeHls, lowBandwidth, telemetrySource]);
+    if (telemetrySource) return registerSceneVideoTelemetry(telemetrySource, media);
+  }, [media, telemetrySource]);
 
   useEffect(() => {
     const mesh = meshRef.current;
-    const texture = textureRef.current;
-    if (!mesh || !texture) return;
+    if (!mesh) return;
+    const texture = new THREE.VideoTexture(media);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    if (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) texture.needsUpdate = true;
 
     // Built-in material so three handles the texture's colour space for the composer.
     const material = new THREE.MeshBasicMaterial({
       map: texture,
       toneMapped: false,
-      // Harmless fallback for the (non-post-processed) direct render path; see EffectPass.dithering above for the real fix.
       dithering: true,
     });
-    // Highlight-only boost so shadows stay put while bright areas clear the Bloom threshold,
-    // plus animated grain to mask compression artifacts and sell the projector feel.
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = { value: 0 };
       if (displaced) {
@@ -319,8 +245,6 @@ export function ScreenPanel({
             }
 
             // Vertex texture fetch always reads mip 0, so the blur has to be an explicit tap kernel.
-            // Ring weight is fixed at 0.8 total (split 60/40 near/far) regardless of tap count, so
-            // lower-quality presets with fewer directions still normalize to the same brightness.
             float blurredLuminance(vec2 p) {
               ${displacementDirections > 0
                 ? `float total = screenLuminance(p) * 0.2;
@@ -343,7 +267,6 @@ export function ScreenPanel({
           .replace(
             "#include <begin_vertex>",
             `#include <begin_vertex>
-            // Black anchors the panel and only highlights lift, so dark areas keep their flat footprint.
             float pointerDistance = screenDistance(uv, uPointerUv);
             float pointerPressure = 1.0 - smoothstep(
               ${(POINTER_DISPLACEMENT_RADIUS * 0.2).toFixed(3)},
@@ -390,11 +313,38 @@ export function ScreenPanel({
     };
     mesh.material = material;
 
+    const showPoster = () => {
+      if (!media.poster || media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA || posterRef.current) return;
+      const poster = new THREE.TextureLoader().load(media.poster);
+      poster.colorSpace = THREE.SRGBColorSpace;
+      posterRef.current = poster;
+      material.map = poster;
+      material.needsUpdate = true;
+    };
+    const showFrame = () => {
+      if (!posterRef.current) return;
+      material.map = texture;
+      material.needsUpdate = true;
+      texture.needsUpdate = true;
+      posterRef.current.dispose();
+      posterRef.current = null;
+    };
+    showPoster();
+    media.addEventListener("emptied", showPoster);
+    media.addEventListener("loadeddata", showFrame);
+    media.addEventListener("playing", showFrame);
+
     return () => {
-      (mesh.material as THREE.Material | undefined)?.dispose();
+      media.removeEventListener("emptied", showPoster);
+      media.removeEventListener("loadeddata", showFrame);
+      media.removeEventListener("playing", showFrame);
+      posterRef.current?.dispose();
+      posterRef.current = null;
+      texture.dispose();
+      material.dispose();
       grainShaderRef.current = null;
     };
-  }, [manifestUrl, preferNativeHls, lowBandwidth, displaced, displacementProgressRef, layout.width, layout.height, displacementDirections]);
+  }, [media, displaced, displacementProgressRef, layout.width, layout.height, displacementDirections]);
 
   useFrame((state, delta) => {
     const shader = grainShaderRef.current;
@@ -446,29 +396,23 @@ export function ScreenPanel({
       }
     }
 
-    const element = videoRef.current;
-    if (element) {
-      if (shouldPlayRef.current && element.paused) void element.play().catch(() => {});
-      else if (!shouldPlayRef.current && !element.paused) element.pause();
-    }
-
     if (lightSampleInterval === null) return;
     frameRef.current += 1;
     if (frameRef.current % lightSampleInterval !== 0) return;
 
-    const video = videoRef.current;
     const light = lightRef.current;
     const context = samplerRef.current;
-    if (!video || !light || !context || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    const frame = posterRef.current?.image ?? media;
+    if (!frame || !light || !context) return;
+    if (frame instanceof HTMLVideoElement && frame.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
 
     let red = 0;
     let green = 0;
     let blue = 0;
     try {
-      context.drawImage(video, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+      context.drawImage(frame, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
       const pixels = context.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
       for (let i = 0; i < pixels.length; i += 4) {
-        // Linearise each sample so the average matches how the renderer treats light.
         red += (pixels[i] / 255) ** 2.2;
         green += (pixels[i + 1] / 255) ** 2.2;
         blue += (pixels[i + 2] / 255) ** 2.2;
@@ -484,9 +428,7 @@ export function ScreenPanel({
     blue /= count;
 
     const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-    // Linear means are tiny for dark footage; the perceptual curve keeps the spill visible.
     const brightness = SCREEN_LIGHT_FLOOR + luminance ** (1 / 2.2);
-    // Normalise hue away from brightness so dim frames keep their colour instead of going black.
     const peak = Math.max(red, green, blue, 0.0001);
     sampledColor.setRGB(red / peak, green / peak, blue / peak);
 
@@ -497,7 +439,7 @@ export function ScreenPanel({
 
   return (
     <group position={[0, layout.centerY, SCREEN_Z]}>
-      <mesh ref={meshRef}>
+      <mesh ref={meshRef} onClick={onScreenClick}>
         <planeGeometry
           args={
             displaced
@@ -506,7 +448,6 @@ export function ScreenPanel({
           }
         />
       </mesh>
-      {/* The screen is the only light source; rotated so the panel emits toward the camera. */}
       <rectAreaLight
         ref={lightRef}
         args={[

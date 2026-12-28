@@ -1,5 +1,6 @@
 import { r2Configuration, listObjects as listR2Objects, headObject, getObject, putObject, deleteObject } from "./r2.mjs";
 import { createSourceDownloader, createSourceProcessor } from "./process-source.mjs";
+import { createCatalogStatusUpdater } from "./catalog-status.mjs";
 import { createWorkerMonitor } from "./monitor.mjs";
 import { createWorkerCycle } from "./run-cycle.mjs";
 import { createJobClient, createJobLoop, createJobRunner } from "./jobs.mjs";
@@ -68,27 +69,7 @@ async function catalogRequest(path, init = {}) {
   });
 }
 
-async function updateCatalogStatus(slug, status, processingError = null) {
-  if (!CATALOG_ENABLED) return;
-
-  const response = await catalogRequest(
-    `gallery_items?slug=eq.${encodeURIComponent(slug)}&status=neq.archived`,
-    {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ status, processing_error: processingError }),
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(`Could not update catalog status for ${slug}: ${await responseText(response)}`);
-  }
-}
-
-async function responseText(response) {
-  const text = await response.text();
-  return text.trim() || response.statusText;
-}
+const updateCatalogStatus = createCatalogStatusUpdater({ request: catalogRequest, enabled: CATALOG_ENABLED });
 
 async function listObjects(prefix) {
   return (await listR2Objects(prefix)).map(object => ({
@@ -103,7 +84,6 @@ async function removeAbandonedUploads() {
     if (!object.LastModified || object.LastModified.getTime() >= cutoff) continue;
     const info = await headObject(object.name);
     const sessionId = info?.Metadata?.["upload-session-id"];
-    // Only clean a reserved record when this upload never reached its final key.
     if (sessionId && info.Metadata?.["destination-key"] && !(await headObject(info.Metadata["destination-key"]))) {
       const response = await catalogRequest(`gallery_items?upload_session_id=eq.${encodeURIComponent(sessionId)}&status=eq.processing`, { method: "DELETE" });
       if (!response.ok) throw new Error("Could not clean an abandoned gallery reservation.");

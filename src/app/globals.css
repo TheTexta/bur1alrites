@@ -51,17 +51,10 @@
 
 @media (min-width: 768px) {
 	html {
-		/* Keep the viewport as the page scroller on desktop browsers. */
 		overflow-x: clip;
 	}
 }
 
-/*
- * Keep WebGL surfaces on a stable box while mobile browser chrome expands and
- * collapses. The page itself must remain scrollable because scroll drives the
- * gallery and camera motion, so the fixed/overflow lock belongs here rather
- * than on <body>.
- */
 .webgl-viewport,
 .video-room-viewport {
 	width: 100%;
@@ -74,7 +67,6 @@
 	position: fixed !important;
 	inset: 0;
 	contain: layout size paint;
-	/* Let swipes and wheel input over the fixed hero scroll the page. */
 	overscroll-behavior-y: auto;
 }
 
@@ -89,6 +81,36 @@
 		height: 100lvh !important;
 		max-height: 100lvh;
 	}
+}
+
+.room-controls {
+	--inset: clamp(18px, 2.5vw, 40px);
+	padding: max(8px, env(safe-area-inset-top)) max(var(--inset), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--inset), env(safe-area-inset-left));
+	text-shadow: 0 1px 3px #000, 0 1px 6px #000;
+	background: linear-gradient(to bottom, #0008, transparent 12%, transparent 82%, #000b);
+}
+
+.room-controls button {
+	pointer-events: auto;
+	min-height: 44px;
+	min-width: 44px;
+	text-shadow: inherit;
+	text-transform: uppercase;
+	text-underline-offset: 4px;
+}
+
+.room-controls button:is(:hover, :focus-visible) {
+	text-decoration: underline;
+}
+
+.room-controls[inert],
+.room-controls[data-idle]:not(:has(:focus-visible, :active)) {
+	opacity: 0;
+}
+
+.room-controls[inert] button,
+.room-controls[data-idle]:not(:has(:focus-visible, :active)) button {
+	pointer-events: none;
 }
 
 @font-face {

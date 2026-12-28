@@ -7,8 +7,8 @@ for (const path of [".env", ".env.local"]) {
       const match = line.match(/^\s*([A-Z0-9_]+)=(.*)\s*$/);
       if (match && !process.env[match[1]]) process.env[match[1]] = match[2];
     }
-  } catch {
-    // Deployment environments can provide variables without local env files.
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
   }
 }
 

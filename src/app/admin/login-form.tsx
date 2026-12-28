@@ -83,7 +83,7 @@ export function LoginForm({ destination, initialMessage }: { destination: string
         aria-busy={pending}
         aria-disabled={pending}
       >
-        {pending ? "Checking..." : "Continue"}
+        {pending ? "Signing in…" : "Sign in"}
         <ArrowRight aria-hidden="true" size={18} />
       </Action>
     </form>

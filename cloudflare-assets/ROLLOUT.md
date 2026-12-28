@@ -52,7 +52,7 @@ The October 1 record reported completed cutover for both sites:
   reconciliation. Restrictive policies pause authenticated INSERT/UPDATE on the
   legacy bur1alrites bucket while retaining reads, other buckets, and existing
   policies. New uploads use R2.
-- The existing Coolify resource `efcsusbcma6nnmd1zp1fn21n` runs
+- At cutover, Coolify resource `efcsusbcma6nnmd1zp1fn21n` ran
   `bur1alrites-hls:r2-20261001`. It reused all 24 migrated video outputs without
   re-encoding. Its previous Supabase worker was already stopped at inspection.
 
@@ -85,10 +85,10 @@ The October 1 record reported completed cutover for both sites:
 
 ## Viewport preview follow-up
 
-- Gallery videos now preload paused previews in and near the viewport, reuse
-  decoded frames on hover, and release streams after scrolling away.
-- HLS.js preview buffers use the lowest rendition with a four-second forward
-  buffer; hero and full video-room streams retain adaptive quality.
+- The October build preloaded paused previews near the viewport, reused
+  decoded frames on hover, and released streams after scrolling away.
+- HLS.js previews used the lowest rendition with a four-second forward
+  buffer. Hero and full video-room streams retained adaptive quality.
 - Three warmed production hover checks reached the first moving frame in
   7–16 ms. Desktop switching, viewport cleanup, Android emulation, and native
   HLS playback in iPhone emulation passed. Physical device testing remains
@@ -96,8 +96,8 @@ The October 1 record reported completed cutover for both sites:
 
 ## Rollback retention
 
-Supabase originals and previous Vercel deployments are retained. Private local
-configuration backups (not committed) are in `~/.codex/r2-rollout/`:
+The team retained Supabase originals and previous Vercel deployments at cutover.
+It saved private configuration backups in `~/.codex/r2-rollout/`:
 
 - `bur1alrites-vercel-before-cutover.json`
 - `elliotmairet-vercel-before-cutover.json`

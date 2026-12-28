@@ -1,6 +1,12 @@
 type PreparedUpload = { session: string; partSize: number; partCount: number };
 type JsonRequest = <T>(input: RequestInfo | URL, init?: RequestInit) => Promise<T>;
 
+export class UploadPartError extends Error {
+  constructor(message: string, readonly reason: "interrupted" | "missing-etag" | number) {
+    super(message);
+  }
+}
+
 export function abortableDelay(ms: number, signal: AbortSignal) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
@@ -51,12 +57,15 @@ export async function uploadMultipart(file: File, prepared: PreparedUpload, requ
           xhr.upload.onprogress = event => { transferred.set(partNumber, event.loaded); report(); };
           xhr.onload = () => {
             finish();
-            if (xhr.status >= 200 && xhr.status < 300 && xhr.getResponseHeader("ETag")) resolve();
-            else reject(new Error(xhr.status === 403 ? "R2 denied an upload part. Check upload access and CORS." : "An upload part failed. Check your connection and R2 CORS configuration."));
+            if (xhr.status < 200 || xhr.status >= 300) {
+              reject(new UploadPartError(`The upload failed (HTTP ${xhr.status}).`, xhr.status));
+            } else if (!xhr.getResponseHeader("ETag")) {
+              reject(new UploadPartError("The browser couldn’t verify an uploaded part.", "missing-etag"));
+            } else resolve();
           };
           const disconnected = () => {
             finish();
-            reject(stop.signal.aborted ? stop.signal.reason : new Error("The upload connection was interrupted."));
+            reject(stop.signal.aborted ? stop.signal.reason : new UploadPartError("The upload connection was interrupted.", "interrupted"));
           };
           xhr.onerror = disconnected;
           xhr.ontimeout = disconnected;

@@ -202,7 +202,6 @@ describe("viewport preview videos", () => {
     videos[1].decode();
     await settle();
     expect(onReady).toHaveBeenLastCalledWith("a", videos[1]);
-    // A late error from the old player must not destroy its replacement.
     attach.mock.calls[0][2]!.onFatalError!();
     expect(controllers[1].destroy).not.toHaveBeenCalled();
   });

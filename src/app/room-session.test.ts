@@ -23,7 +23,7 @@ function fixture() {
   const session = createRoomSession(visible);
   const disconnect = session.connect({ window, document } as unknown as { window: Window; document: Document }, walking);
   const camera = new PerspectiveCamera();
-  camera.position.set(0, 3, SCREEN_Z + 30);
+  camera.position.set(0, FLOOR_Y + 5, SCREEN_Z + 30);
   const bind = () => session.bind(canvas as unknown as HTMLCanvasElement, camera);
   const key = (type: string, code: string) => window.dispatchEvent(Object.assign(new Event(type), { code }));
   const move = (movementX: number, movementY: number) => document.dispatchEvent(Object.assign(new Event("mousemove"), { movementX, movementY }));
@@ -31,12 +31,76 @@ function fixture() {
 }
 
 describe("room session ownership", () => {
+  it("releases the room on Escape even before the pointer lock event arrives", () => {
+    const f = fixture();
+    f.bind();
+    f.session.open();
+    f.canvas.requestPointerLock.mockImplementation(() => {
+      f.document.pointerLockElement = f.canvas;
+    });
+    f.session.explore();
+    const escape = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    f.window.dispatchEvent(escape);
+    expect(f.document.pointerLockElement).toBeNull();
+    expect(escape.defaultPrevented).toBe(true);
+    f.session.dispose();
+  });
+
+  it("ignores movement keys outside pointer lock", () => {
+    const f = fixture();
+    f.bind();
+    f.session.open();
+    f.key("keydown", "KeyW");
+    expect(f.session.keys.forward).toBe(false);
+
+    f.session.explore();
+    expect(f.canvas.requestPointerLock).toHaveBeenCalledOnce();
+    f.session.walk(f.camera, 0.5);
+    expect(f.camera.position.z).toBe(SCREEN_Z + 30);
+    f.key("keydown", "KeyW");
+    expect(f.session.keys.forward).toBe(true);
+    f.document.exitPointerLock();
+    f.key("keydown", "KeyD");
+    expect(f.session.keys.right).toBe(false);
+    f.session.dispose();
+  });
+
+  it("only requests exploration through the current rig binding", () => {
+    const f = fixture();
+    f.session.open();
+    const release = f.bind();
+    release();
+    f.session.explore();
+    expect(f.canvas.requestPointerLock).not.toHaveBeenCalled();
+    f.bind();
+    release();
+    f.session.explore();
+    expect(f.canvas.requestPointerLock).toHaveBeenCalledOnce();
+    f.session.dispose();
+  });
+
+  it("preserves the current camera pose on the first walking frame", () => {
+    const f = fixture();
+    f.bind();
+    f.session.open();
+    f.camera.position.set(1.5, 0, SCREEN_Z + 30);
+    f.camera.lookAt(0, -0.5, SCREEN_Z);
+    const position = f.camera.position.clone();
+    const orientation = f.camera.quaternion.clone();
+
+    f.session.explore();
+    expect(f.session.walk(f.camera, 1 / 60)).toBe(true);
+    expect(f.camera.position.toArray()).toEqual(position.toArray());
+    expect(f.camera.quaternion.angleTo(orientation)).toBeCloseTo(0, 6);
+    f.session.dispose();
+  });
+
   it("opens, walks without React state, unlocks/recenters, closes and reopens cleanly", () => {
     const f = fixture();
     f.bind();
     f.session.open();
     expect(f.visible).toHaveBeenLastCalledWith(true);
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     expect(f.walking).toHaveBeenLastCalledWith(true);
     expect(f.session.position.toArray()).toEqual(f.camera.position.toArray());
     f.key("keydown", "KeyW");
@@ -63,13 +127,13 @@ describe("room session ownership", () => {
     const f = fixture();
     const release = f.bind();
     f.session.open();
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     f.key("keydown", "KeyD");
     f.session.walk(f.camera, 0.25);
     const position = f.session.position.clone();
     release();
     f.bind();
-    release(); // Stale cleanup cannot detach the replacement binding.
+    release();
     expect(f.session.look.locked).toBe(true);
     expect(f.session.keys.right).toBe(true);
     expect(f.session.position.equals(position)).toBe(true);
@@ -84,7 +148,7 @@ describe("room session ownership", () => {
     const f = fixture();
     f.bind();
     f.session.open();
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     f.key("keydown", "ArrowUp");
     f.window.dispatchEvent(new Event("blur"));
     expect(f.session.keys.forward).toBe(false);
@@ -95,11 +159,11 @@ describe("room session ownership", () => {
     expect(f.walking).toHaveBeenLastCalledWith(false);
     f.key("keydown", "KeyW");
     f.move(100, 100);
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     expect(Object.values(f.session.keys).some(Boolean)).toBe(false);
     expect(f.session.look.yaw).toBe(0);
     expect(f.canvas.requestPointerLock).toHaveBeenCalledOnce();
-    f.disconnect(); // Idempotent React owner cleanup.
+    f.disconnect();
   });
 
   it("does not unlock someone else's pointer and rejects late locks after closing", () => {
@@ -120,7 +184,7 @@ describe("room session ownership", () => {
     const f = fixture();
     f.bind();
     f.session.open();
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     f.key("keydown", "KeyW");
     f.session.releaseControls();
     expect(f.session.look.locked).toBe(false);
@@ -139,7 +203,7 @@ describe("room session ownership", () => {
     f.canvas.requestPointerLock.mockImplementation(() => pending as unknown as void);
     f.bind();
     f.session.open();
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     f.session.dispose();
     f.document.pointerLockElement = f.canvas;
     finish();
@@ -152,7 +216,7 @@ describe("room session ownership", () => {
     const f = fixture();
     f.bind();
     f.session.open();
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     f.key("keydown", "KeyW");
     f.session.walk(f.camera, 0.25);
     f.move(10, 20);
@@ -162,18 +226,17 @@ describe("room session ownership", () => {
     const pending = new Promise<void>(resolve => { finish = resolve; });
     const acquire = f.canvas.requestPointerLock.getMockImplementation()!;
     f.canvas.requestPointerLock.mockImplementation(() => pending as unknown as void);
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     f.session.releaseControls();
     const position = f.session.position.clone();
     const look = { ...f.session.look };
-    f.camera.position.set(9, 8, 7); // A stale acquisition must not seed a new walk pose.
+    f.camera.position.set(9, 8, 7);
     f.walking.mockClear();
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     expect(f.canvas.requestPointerLock).toHaveBeenCalledTimes(2);
     f.key("keydown", "KeyW");
     expect(f.session.keys.forward).toBe(false);
 
-    // Re-enabling alone must not validate the previous desktop generation's request.
     f.bind();
     if (timing === "after") {
       f.document.pointerLockElement = f.canvas;
@@ -191,11 +254,10 @@ describe("room session ownership", () => {
     expect(f.visible).toHaveBeenLastCalledWith(true);
 
     f.canvas.requestPointerLock.mockImplementation(acquire);
-    f.canvas.dispatchEvent(new Event("click"));
+    f.session.explore();
     expect(f.session.look.locked).toBe(true);
     expect(f.session.position.toArray()).toEqual([9, 8, 7]);
     if (timing === "before") { finish(); await pending; }
-    // Completion of the obsolete request cannot release this newer valid lock.
     expect(f.document.pointerLockElement).toBe(f.canvas);
     expect(f.walking).toHaveBeenLastCalledWith(true);
     f.session.dispose();

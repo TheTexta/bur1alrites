@@ -8,12 +8,11 @@ import { offlineEnvironment, nextBinary } from "./lib/offline-environment.mjs";
 
 const env = offlineEnvironment();
 const artifacts = await createBrowserArtifacts("e2e");
-const items = ["alpha", "gamma"].map((slug, index) => ({
+const items = ["alpha", "gamma", "beta"].map((slug, index) => ({
   slug, extension: "mp4", width: 320, height: 180,
-  title: index ? "Gamma" : "Alpha", client: "Fixture client", type: "clip", year: "2026",
-  status: "published", sort_order: index,
+  title: ["Alpha", "Gamma", "Beta"][index], client: "Fixture client", type: "clip", year: "2026",
+  status: slug === "beta" ? "archived" : "published", sort_order: index,
 }));
-// Public server rendering also uses fixtures: no real database, Auth or R2 access.
 const fixture = createServer((request, response) => {
   const url = new URL(request.url, "http://127.0.0.1");
   if (request.method !== "GET" || url.pathname !== "/rest/v1/gallery_items") {
@@ -21,8 +20,10 @@ const fixture = createServer((request, response) => {
     return;
   }
   const columns = (url.searchParams.get("select") || "").split(",");
+  const status = url.searchParams.get("status");
+  const rows = items.filter(item => !status || status === `eq.${item.status}`);
   response.writeHead(200, { "content-type": "application/json" });
-  response.end(JSON.stringify(items.map(item => Object.fromEntries(columns.map(column => [column, item[column]])))));
+  response.end(JSON.stringify(rows.map(item => Object.fromEntries(columns.map(column => [column, item[column]])))));
 });
 let server;
 let stopped = false;

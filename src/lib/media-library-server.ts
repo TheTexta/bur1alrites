@@ -12,7 +12,7 @@ const EXPIRED_AFTER = 48 * 60 * 60 * 1000;
 const REVIEW_LIFETIME = 10 * 60 * 1000;
 const SLUG = "[a-z0-9]+(?:-[a-z0-9]+)*";
 const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
-type Reference = AdminGalleryItem & { upload_session_id: string | null };
+type Reference = Omit<AdminGalleryItem, "id" | "updated_at"> & { upload_session_id: string | null };
 type ObjectInfo = { Key?: string; Size?: number; LastModified?: Date; ETag?: string };
 type SourceInfo = {
   ContentLength?: number; LastModified?: Date; ETag?: string; ContentType?: string;
@@ -25,8 +25,6 @@ function prefix() {
   return path;
 }
 
-// Counted, paginated reads fail closed on missing schema, caps and malformed rows.
-// Every registered row blocks deletion, so pending jobs (FK to gallery_items) do too.
 async function references(): Promise<Reference[]> {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key) throw new Error("Missing gallery configuration.");
@@ -55,8 +53,6 @@ async function references(): Promise<Reference[]> {
 
 async function referenceExists(slug: string, session: string) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  // Exact identity lookup also covers a row that moved between inventory pages.
-  // Both values were matched against strict slug/UUID patterns above.
   const response = await fetch(`${getSupabaseUrl()}/rest/v1/gallery_items?select=id&or=(slug.eq.${slug},upload_session_id.eq.${session})&limit=1`, {
     headers: { apikey: key, authorization: `Bearer ${key}` }, cache: "no-store",
   });
@@ -106,7 +102,7 @@ export async function inspectMedia(): Promise<MediaInventory> {
     id: `clip:${row.slug}`, slug: row.slug, title: row.title, status: "registered",
     galleryStatus: row.status, dimensions: `${row.width} × ${row.height}`,
     reason: row.status === "archived"
-      ? "Archived clips keep public direct links."
+      ? "The room is hidden. Media file URLs stay public."
       : "In use by this clip.",
     files: [], originalUrl: null, posterUrl: null, streamUrl: null,
   });
@@ -127,7 +123,6 @@ export async function inspectMedia(): Promise<MediaInventory> {
       };
       groups.set(id, entry);
     }
-    // Only sources need a HEAD; derived file metadata is honestly limited to LIST.
     const info: SourceInfo | null = source || incoming ? await headObject(object.Key) : null;
     entry.files.push(file(object, info));
     if (source) entry.originalUrl = buildMediaPublicUrl(object.Key);
@@ -158,7 +153,8 @@ export async function inspectMedia(): Promise<MediaInventory> {
         ? "Unused upload over 48 hours old. No clip or playback files found."
         : registered || exactReference ? "Linked to an existing clip or upload."
           : related ? "Related files may still be in use."
-            : "Couldn’t verify upload ownership, version or expiry.";
+            : stable && owned && !expired ? "Uploads must be over 48 hours old before removal."
+              : "Couldn’t verify upload ownership, version or expiry.";
     }
   }
   const entries = [...groups.values()];

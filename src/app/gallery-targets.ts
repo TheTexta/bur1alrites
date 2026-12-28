@@ -1,4 +1,3 @@
-// A gallery owns this registry; slugs, not catalogue positions, identify layout targets.
 export function createGalleryTargetRegistry() {
   const targets = new Map<string, Map<symbol, HTMLElement>>();
   const listeners = new Set<() => void>();
@@ -17,7 +16,6 @@ export function createGalleryTargetRegistry() {
       };
     },
     get(slug: string) {
-      // Responsive copies may coexist. The newest connected, laid-out target wins.
       let selected: HTMLElement | null = null;
       for (const element of targets.get(slug)?.values() ?? []) {
         if (!element.isConnected) continue;
@@ -37,7 +35,6 @@ export function createGalleryTargetRegistry() {
 
 export type GalleryTargetRegistry = ReturnType<typeof createGalleryTargetRegistry>;
 
-// Ownership and stale observer deliveries are resolved here, before touching the preview pool.
 export function observeGalleryTargets(
   registry: GalleryTargetRegistry,
   slugs: ReadonlySet<string>,

@@ -13,7 +13,7 @@ const fields: Array<{ key: EditableField; label: string }> = [
 ];
 
 export function GalleryItemEditor({
-  item, savedStatus, position, total, dirty, feedback, busy, reorderDisabled, previewVisible,
+  item, savedStatus, position, total, dirty, missing, feedback, busy, reorderDisabled, previewVisible,
   dragging, dropTarget, onDragStart, onDragEnd, onDragOver, onDrop, onChange, onSave, onReset, onMove,
 }: {
   item: AdminGalleryItem;
@@ -21,6 +21,7 @@ export function GalleryItemEditor({
   position: number;
   total: number;
   dirty: boolean;
+  missing: boolean;
   feedback: Feedback;
   busy: boolean;
   reorderDisabled: boolean;
@@ -36,7 +37,7 @@ export function GalleryItemEditor({
   onReset: () => void;
   onMove: (direction: "up" | "down") => void;
 }) {
-  const valid = fields.every(({ key }) => item[key].trim());
+  const valid = !missing && fields.every(({ key }) => item[key].trim());
   const visibilityEditable = savedStatus === "published" || savedStatus === "archived";
   return (
     <article
@@ -58,18 +59,17 @@ export function GalleryItemEditor({
       </div>
       <p className="cms-note">Slug: {item.slug}</p>
       {previewVisible ? <AdminVideoPreview item={{ ...item, status: savedStatus }} /> : null}
-      {!visibilityEditable ? <p className="cms-note clip-poster-note">Preview available after processing.</p> : null}
-      {visibilityEditable ? <a className="clip-link" href={`/?video=${encodeURIComponent(item.slug)}`} target="_blank" rel="noopener noreferrer">Open {savedStatus === "archived" ? "archived " : ""}clip’s public direct link</a> : null}
-      {item.processing_error ? <Notice error>Processing failed: {item.processing_error}. Keep the original and ask for help before uploading again. Don’t reuse this slug.</Notice> : null}
+      {savedStatus === "published" ? <a className="clip-link" href={`/?video=${encodeURIComponent(item.slug)}`} target="_blank" rel="noopener noreferrer">Open public room</a> : null}
+      {savedStatus === "failed" ? <Notice error>Processing failed. Keep the original and contact a site administrator before uploading again. Don’t reuse this slug.</Notice> : null}
       <form className="cms-stack" onSubmit={event => { event.preventDefault(); if (dirty && valid && !busy) onSave(); }}>
         <div className="clip-fields">
           {fields.map(({ key, label }) => <Field key={key} label={label}>
             <input required disabled={busy} value={item[key]} onChange={event => onChange(key, event.target.value)} />
           </Field>)}
-          <Field label="Visibility" hint={visibilityEditable ? "Archived clips stay public by direct link." : "Refresh the gallery to check progress."}>
+          <Field label="Visibility" hint={visibilityEditable ? "Archiving hides the room. Media file URLs stay public." : savedStatus === "processing" ? "Select Refresh gallery to check progress." : undefined}>
             {visibilityEditable ? binding => <Select {...binding} disabled={busy} value={item.status} onChange={event => onChange("status", event.target.value)}>
-              <option value="published">Published — in gallery</option>
-              <option value="archived">Archived — direct link only</option>
+              <option value="published">Published</option>
+              <option value="archived">Archived</option>
             </Select> : <input disabled readOnly value={savedStatus === "processing" ? "Preparing playback" : "Processing failed"} />}
           </Field>
         </div>

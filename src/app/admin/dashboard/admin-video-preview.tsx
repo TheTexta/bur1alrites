@@ -128,7 +128,7 @@ export function AdminVideoPreview({ item }: { item: AdminGalleryItem }) {
       ) : null}
     </div>
     <div className="cms-actions">
-      <a className="clip-link" href={buildImagePublicUrl(buildPortfolioVideoPosterPath(item.slug), { width: 960, quality: 90 })} target="_blank" rel="noopener noreferrer">Inspect generated poster</a>
+      <a className="clip-link" href={buildImagePublicUrl(buildPortfolioVideoPosterPath(item.slug), { width: 960, quality: 90 })} target="_blank" rel="noopener noreferrer">Open poster</a>
       {error ? <Action disabled={loading} onClick={() => void startPreview()}>Retry playback</Action> : null}
       {active ? <Action onClick={() => { generation.current.value++; videoRef.current?.pause(); controllerRef.current?.destroy(); controllerRef.current = null; setActive(false); setLoading(false); }}>Stop preview</Action> : null}
     </div>

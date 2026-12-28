@@ -28,10 +28,10 @@ ETag-versioned sources through the media hostname and Cloudflare's `cf.image`
 API. The Next.js loader and Three.js textures share these URLs; Next.js does not
 optimize them again.
 
-The retained [`cloudflare-assets/`](../cloudflare-assets/README.md) source is
-for rollback/checks only. Shared `dextery-assets` publishing belongs to the private
-`TheTexta/dextery-infrastructure` repository. Keeping historical Wrangler
-configuration does not authorize direct deployment from this application.
+Use the [historical Worker](../cloudflare-assets/README.md) for local checks only.
+For deployment or rollback, use `TheTexta/dextery-infrastructure`. Verify both
+hosts reject decoded `_pending` segments at every depth for both projects.
+The historical snapshot lacks that check.
 
 ## Bucket provisioning
 
@@ -41,8 +41,10 @@ After [environment setup](configuration.md), run from the repository root:
 npm run r2:setup
 ```
 
-This contacts Cloudflare to inspect bucket existence without writing.
-With explicit approval for the target bucket/CORS change:
+This checks bucket existence without writing. It does not compare CORS rules.
+**Applying replaces the entire bucket CORS ruleset.** Verify `NEXT_PUBLIC_SITE_URL`
+before bucket creation. Compare the existing rules with
+[the proposed rules](../scripts/setup-r2.mjs) and obtain approval before applying:
 
 ```bash
 npm run r2:setup -- --apply
@@ -65,7 +67,9 @@ npm run storage:migrate:r2               # Paginated inventory, no writes
 npm run storage:migrate:r2 -- --verify   # Read/check previously copied objects
 ```
 
-Only after authorizing writes to the target:
+Before every copy or metadata repair, obtain approval and exclusive write access
+to the target. The script checks for unmanaged objects before writing. Another
+writer can change the destination between that check and the write.
 
 ```bash
 npm run storage:migrate:r2 -- --copy     # Copy, repair metadata and verify SHA-256
@@ -73,7 +77,7 @@ npm run storage:migrate:r2 -- --copy     # Copy, repair metadata and verify SHA-
 
 The migration preserves paths, content types, cache metadata and HLS source
 fingerprints, excluding abandoned incoming uploads. It writes stable masters
-last and refuses to overwrite unmanaged objects. Reruns verify existing copies,
+last. Reruns check existing copies against the stored digest and source inventory size,
 repair legacy transport-encoding metadata with `--copy`, and copy changed sources.
 HTTP-decoded bytes never inherit a proxy response's compression header.
 Each source is spooled to temporary disk before upload and removed afterwards.
@@ -87,6 +91,7 @@ regression checks and must use the infrastructure repository.
 
 ## Rollback
 
+Verify backup coverage for R2 originals added after the historical cutover.
 Retain source objects and previous application/worker deployment settings through
 the approved retention period. Reconcile new R2 uploads back into retained source
 storage before any Supabase-only rollback; a configuration rollback alone is not

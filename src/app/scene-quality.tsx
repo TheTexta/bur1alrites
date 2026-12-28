@@ -128,7 +128,7 @@ function persistSceneQuality(level: SceneQualityLevel) {
   try {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, level);
   } catch {
-    // Private browsing and quota failures should not disable adaptive quality.
+    return;
   }
 }
 

@@ -27,6 +27,14 @@ afterEach(() => {
 });
 
 describe("admin shared catalogue browser", () => {
+  it.each([401, 403])("keeps an upstream %s separate from the editor's session", async status => {
+    upstream.mockResolvedValue(Response.json({ error: "Project token rejected" }, { status }));
+    const response = await GET(request("/assets"));
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ error: "Shared videos are unavailable. Ask a site administrator to check access." });
+  });
+
   it.each([401, 403])("fails closed with %s before contacting the upstream", async status => {
     authorize.mockResolvedValue(Response.json({ error: "Denied" }, { status }));
     const response = await GET(request("/assets"));

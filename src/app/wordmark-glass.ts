@@ -54,7 +54,6 @@ export function createSheenGradientTexture() {
   return buildGradientTexture(SHEEN_STOPS, 112);
 }
 
-// Uses the logo's alpha channel (not luminance) as the mask so transparent PNG areas stay transparent.
 export function createGlassMaterial(
   gradientTexture: THREE.Texture,
   maskTexture: THREE.Texture,

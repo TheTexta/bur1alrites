@@ -1,4 +1,3 @@
-// DOM targets stay fixed while the camera moves, so nearby planes need render overscan.
 const RENDER_MARGIN = 0.2;
 
 export const GALLERY_PREVIEW_ROOT_MARGIN = `25% ${RENDER_MARGIN * 100}%`;

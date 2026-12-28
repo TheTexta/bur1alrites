@@ -89,8 +89,6 @@ export function createWorkerMonitor({
   function sample() {
     if (scratchPending) return;
     scratchPending = true;
-    // At most one statfs in flight. A slow/hung disk sample must not delay
-    // heartbeats or enqueue unbounded IO; its previous value expires to null.
     Promise.resolve().then(sampleScratch).then(bytes => {
       if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error("Invalid disk sample");
       scratchBytes = bytes;
@@ -103,7 +101,6 @@ export function createWorkerMonitor({
   }
 
   function heartbeat() {
-    // Emit observed state before sampling, without waiting for filesystem IO.
     emit(JSON.stringify(snapshot()));
     sample();
     sampleQueueStats();
@@ -132,8 +129,6 @@ export function createWorkerMonitor({
       clearTimeout(timeout);
       controller.abort();
     };
-    // Single-flight even if an adapter ignores abort. The timeout changes only
-    // telemetry; no encoder awaits it, and late results cannot restore freshness.
     Promise.resolve().then(() => sampleQueue(controller.signal)).then(value => {
       if (expired) return;
       if (now() - beganAt >= QUEUE_SAMPLE_TIMEOUT_MS) { expire(); return; }

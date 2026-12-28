@@ -4,6 +4,29 @@ The public gallery combines HTML layout with Three.js rendering. Gallery videos
 have direct links at `/?video=<slug>`; original MOV/MP4 files remain archival
 masters rather than browser playback URLs.
 
+## Video rooms
+
+On desktop, select a video to open its room. On mobile, tap a thumbnail to
+preview the video, then select **Enter room**. Closing the room returns focus
+to the thumbnail if it remains mounted. Switching layouts can replace it.
+
+The screen shows the poster until the first video frame arrives. Use the
+**Pause** and **Play** icons to control playback. On mobile, you can also tap
+the screen to pause or resume. The WebGL room has no timeline.
+
+On desktops with pointer lock, the movement hint sits at the top left, aligned
+with the credits. **Close** stays at the top right. Click anywhere in the scene,
+including the video screen, to explore without changing playback. The hint,
+credits, and controls fade out together as soon as the pointer locks. Use the
+mouse to look and WASD or the arrow keys to move. Press Escape to release the
+pointer and bring back the overlay. Press Escape again to close the room.
+
+With the pointer free, the overlay fades after three seconds of inactivity during
+playback. It stays visible while paused or while a control has keyboard focus.
+
+With reduced motion or without WebGL, the room uses the browser's video
+controls. Both views share one video element and one stream.
+
 ## Preview lifecycle
 
 Gallery cards initially show resized posters. On desktop, in and just outside
@@ -17,8 +40,8 @@ is capped to the lowest rendition (normally 540p) with a four-second buffer; nat
 HLS resolves that rendition from the current master manifest rather than guessing
 a versioned media path. Native buffer length is controlled by the browser.
 Desktop heroes and full rooms retain adaptive 720p/1080p where available.
-The full-room module loads only after an open event or an explicit `?video=` link;
-its first requested video is retained while the module downloads.
+The room loads on demand. If several requests arrive during the download,
+the latest selection wins.
 
 Only the active preview plays and uploads video frames to the 3D scene.
 Scrolling away releases streams/video resources. Posters remain visible until a
@@ -32,24 +55,12 @@ horizontal buffer. The desktop HTML fallback retains its preload policy too.
 Failed previews are discarded. Active previews get at most two automatic
 recovery attempts, after 0.5s and 1.5s; eight seconds without playback progress
 triggers a fresh stream. Re-hovering or reconnecting can retry an unavailable
-preview. Autoplay denial does not trigger automatic retries. Leaving the
-viewport, hiding the tab or opening a full video room cancels pending preview
-attachments and recovery work.
+preview. Autoplay denial does not trigger automatic retries. Opening a room
+stops active playback. A visible thumbnail can still finish attaching its stream.
 
-## Ownership boundaries
+## Integration checks
 
-- [`viewport-video-pool.ts`](../src/lib/viewport-video-pool.ts) owns the
-  one-active-preview lifecycle shared by the rendering paths.
-- [`gallery-targets.ts`](../src/app/gallery-targets.ts) owns gallery-local slug
-  registration and responsive handoffs. HTML callback refs supply scene layout
-  and visibility targets without DOM discovery, including late grid commits.
-- [`room-session.ts`](../src/app/room-session.ts) owns keys and look/walk pose
-  across internal rig remounts. Owner teardown releases pointer lock and shared
-  visibility.
-- [`preview-navigation-bridge.tsx`](../src/app/preview-navigation-bridge.tsx)
-  reports public destinations to an allowed parent portfolio origin. Preserve its
-  origin restrictions and the parent application's frame validation together.
-
-`npm test` discovers deterministic preview, room-session and gallery-target tests
-using fake browser events/layout targets. Browser emulation is not physical
-iOS/Safari verification; see the [historical rollout record](../cloudflare-assets/ROLLOUT.md).
+Test the [navigation bridge](../src/app/preview-navigation-bridge.tsx) with its
+parent portfolio. Preserve both the origin restrictions and the parent's frame
+validation. Verify native HLS and scrolling on physical iOS devices separately.
+The [historical rollout record](../cloudflare-assets/ROLLOUT.md) covers emulation.

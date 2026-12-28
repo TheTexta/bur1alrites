@@ -17,8 +17,6 @@ type AttachHlsStreamOptions = {
 
 const HLS_MIME_TYPE = "application/vnd.apple.mpegurl";
 
-// Aborting an attachment must destroy it synchronously. A late promise cleanup may
-// otherwise detach a newer stream attached to the same HTML thumbnail element.
 function ownStream(controller: HlsStreamController, signal?: AbortSignal): HlsStreamController {
   let destroyed = false;
   const destroy = () => {

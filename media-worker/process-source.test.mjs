@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { createCatalogStatusUpdater } from "./catalog-status.mjs";
 import { createSourceProcessor } from "./process-source.mjs";
 
 const source = {
@@ -57,6 +58,24 @@ describe("importable source processing operation", () => {
     await f.process(source);
     expect(f.effects.updateCatalogStatus).toHaveBeenCalledExactlyOnceWith("my-clip", "published");
     for (const effect of ["downloadObject", "encodeVariant", "mkdtemp", "statfs", "uploadObject", "rm"]) expect(f.effects[effect]).not.toHaveBeenCalled();
+  });
+
+  it("limits publication of a matching master to nonarchived rows needing a status change or error cleanup", async () => {
+    const f = fixture({ current: Buffer.from(`#EXTM3U\n${version}/540p/index.m3u8\n`) });
+    const request = vi.fn(async () => new Response(null, { status: 204 }));
+    f.effects.updateCatalogStatus.mockImplementation(createCatalogStatusUpdater({ request, enabled: true }));
+
+    await f.process(source);
+
+    expect(request).toHaveBeenCalledOnce();
+    const [[path, init]] = request.mock.calls;
+    const url = new URL(path, "https://catalog.invalid/rest/v1/");
+    expect(url.pathname).toBe("/rest/v1/gallery_items");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      slug: "eq.my-clip", status: "neq.archived", or: "(status.neq.published,processing_error.not.is.null)",
+    });
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ status: "published", processing_error: null });
   });
 
   it("publishes immutable variants before poster, stable master and success, without overwriting the original", async () => {
