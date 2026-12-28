@@ -121,11 +121,13 @@ async function checkGalleryFocus(page) {
   const alpha = page.getByRole("button", { name: /^Open Alpha,/ });
   await alpha.evaluate(target => target.scrollIntoView({ block: "center" }));
   const { x, y, width, height } = await alpha.boundingBox();
-  const center = { x: x + width / 2, y: y + height / 2 };
-  await page.mouse.move(center.x, center.y);
+  // The WebGL thumbnail starts above its HTML slot while the camera settles.
+  const target = { x: x + width / 2, y: y + height / 4 };
+  await page.mouse.move(target.x, target.y);
+  await page.waitForFunction(() => document.documentElement.style.cursor === "pointer");
   await page.waitForFunction(() => window.detachedPlayCalls.some(video =>
-    video !== window.detachedPlayCalls[0] && video.currentTime > 0));
-  await page.mouse.click(center.x, center.y);
+    video !== window.detachedPlayCalls[0] && !video.paused && video.currentTime > 0));
+  await page.mouse.click(target.x, target.y);
   const alphaRoom = page.getByRole("dialog", { name: /^Alpha,/ });
   await alphaRoom.waitFor();
   await page.waitForFunction(() => document.querySelector("dialog video")?.currentTime > 0);
