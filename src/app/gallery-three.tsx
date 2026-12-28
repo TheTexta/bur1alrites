@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -156,7 +156,7 @@ export function GalleryMediaSlot({
           setGalleryHover(registry, item.slug, false);
           openVideoRoom(video);
         }}
-        className="pointer-events-none block min-h-[60px] w-full appearance-none bg-transparent p-0 text-inherit outline-none"
+        className="pointer-events-none block min-h-[60px] w-full appearance-none bg-transparent p-0 text-inherit outline-offset-2"
       />
     );
   }
@@ -737,6 +737,7 @@ export function GalleryInScene({
     videoTexture: null,
   });
   const targetsRef = useRef<GalleryTargets>(new Map());
+  const canvas = useThree((state) => state.gl.domElement);
   const geometry = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
   const loader = useMemo(() => {
     const nextLoader = new THREE.TextureLoader();
@@ -745,6 +746,21 @@ export function GalleryInScene({
   }, []);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
+
+  useLayoutEffect(() => {
+    const restoreOutline = () => canvas.removeAttribute("data-gallery-ready");
+    canvas.addEventListener("webglcontextlost", restoreOutline);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", restoreOutline);
+      restoreOutline();
+    };
+  }, [canvas]);
+
+  useFrame(({ gl }) => {
+    if (!canvas.hasAttribute("data-gallery-ready") && !gl.getContext().isContextLost()) {
+      canvas.setAttribute("data-gallery-ready", "");
+    }
+  }, 2);
 
   return (
     <>
