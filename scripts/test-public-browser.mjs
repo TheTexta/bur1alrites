@@ -109,6 +109,17 @@ async function checkRoomPosterOnRetry(page) {
 
 async function checkGalleryFocus(page) {
   await page.addInitScript(() => {
+    window.galleryEvents = [];
+    window.galleryScenes = [];
+    window.__THREE_DEVTOOLS__ = new EventTarget();
+    window.__THREE_DEVTOOLS__.addEventListener("observe", ({ detail }) => {
+      if (detail.isScene) window.galleryScenes.push(detail);
+    });
+    for (const type of ["pointermove", "pointerleave", "blur", "portfolio:gallery-hover"]) {
+      window.addEventListener(type, event => {
+        window.galleryEvents.push([type, event.clientX, event.clientY, event.detail?.slug, event.detail?.active]);
+      });
+    }
     window.detachedPlayCalls = [];
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
@@ -125,7 +136,33 @@ async function checkGalleryFocus(page) {
   // The WebGL thumbnail starts above its HTML slot while the camera settles.
   const target = { x: x + width / 2, y: y + height / 4 };
   await page.mouse.move(target.x, target.y, { steps: 6 });
-  await page.waitForFunction(() => document.documentElement.style.cursor === "pointer");
+  try {
+    await page.waitForFunction(() => document.documentElement.style.cursor === "pointer");
+  } finally {
+    const snapshot = await alpha.evaluate(button => {
+      const cards = [];
+      for (const scene of window.galleryScenes) {
+        const state = scene.__r3f?.root.getState();
+        scene.traverse(mesh => {
+          if (!mesh.userData.gallerySlug) return;
+          const point = (x, y) => {
+            const ndc = mesh.position.clone().set(x, y, 0).applyMatrix4(mesh.matrixWorld).project(state.camera);
+            return [(1 + ndc.x) * innerWidth / 2, (1 - ndc.y) * innerHeight / 2];
+          };
+          cards.push({
+            slug: mesh.userData.gallerySlug, visible: mesh.parent.visible, texture: !!mesh.material.uniforms.uTexture.value,
+            bounds: state && [point(-0.5, 0.5), point(0.5, -0.5)],
+          });
+        });
+      }
+      return {
+        cards, events: window.galleryEvents.slice(-18), slot: button.getBoundingClientRect().toJSON(),
+        scene: window.__getSceneQualityTelemetry(), scroll: window.__rise, focused: document.hasFocus(),
+        posters: performance.getEntriesByType("resource").filter(entry => entry.name.includes("/posters/")).map(entry => new URL(entry.name).pathname),
+      };
+    });
+    console.log("Gallery hover", JSON.stringify({ target, snapshot, errors }));
+  }
   await page.waitForFunction(() => window.detachedPlayCalls.some(video =>
     video !== window.detachedPlayCalls[0] && !video.paused && video.currentTime > 0));
   await page.mouse.click(target.x, target.y);
