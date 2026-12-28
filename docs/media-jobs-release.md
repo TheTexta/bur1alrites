@@ -7,16 +7,9 @@ until a separately approved replacement is ready.
 
 ## Candidate scope
 
-Prepared from `origin/main` at `e2f8aa8`, with the media-worker heartbeat, durable
-jobs/leases, aggregate-only queue observations, source pinning and the gallery
-finalization producer. The source checkout's dashboard/navigation work, browser
-fixtures, package changes and unrelated CI additions are excluded. Upstream's
-split documentation is retained.
-
-No runtime dependency or codec/preset/publication-order change is introduced.
-The worker Dockerfile includes `monitor.mjs`, `run-cycle.mjs` and `jobs.mjs`;
-build context remains `media-worker/`, not the repository root. Keep the existing
-worker lockfile and its own `npm ci --omit=dev` dependency boundary.
+The December 12 candidate used `e2f8aa8` as its base. Its checks covered the
+legacy job queue. The later [Graphile cutover](#graphile-cutover) requires
+separate acceptance. Build the worker from `media-worker/` with its own lockfile.
 
 ## Exact gate/default matrix
 
@@ -26,19 +19,29 @@ worker lockfile and its own `npm ci --omit=dev` dependency boundary.
 | Application, exact `HLS_JOBS_ENABLED=true` | Enqueue after verified promotion, before staging deletion and success response. |
 | Continuous worker, exact `HLS_JOBS_ENABLED=true`, no filter | Job consumer and queue observations, plus serialized periodic scans/cleanup. |
 | Worker gate unset or any other value | Scan-only; no job RPCs or queue heartbeat field. |
-| Worker with `--once` | One full scan/cleanup, then exit, even if jobs are enabled. |
+| Worker with `--once` | One scan attempt with any configured filter, plus cleanup across the prefix. Check the scan counters before accepting the result. |
 | Worker with nonempty trimmed `HLS_SOURCE_OBJECT` | Scan-only; filter the filename relative to the source prefix. Cleanup is still global. |
 
 The application and worker use independent server environments even though the
-variable name is identical. Nothing in the Dockerfile, Compose file or examples
-enables it. Default source prefix is `portfolio-images`; scan interval is 300
-seconds, segment duration 4 seconds and FFmpeg preset `slow`. In job mode the
-first scan is due after one scan interval; long jobs delay scans. Job polling is
-5 seconds, lease 120 seconds, renewal 30 seconds, RPC timeout 10 seconds.
-These job constants have no environment overrides.
+variable name is identical. See [worker operations](media-processing.md)
+for timing, cleanup, and heartbeat interpretation.
 
 **Do not run `hls:worker:once` as a consumer smoke test.** It forces scan mode and
 performs real writes/cleanup. A source filter is not a cleanup disable switch.
+
+## Before any scan-only run
+
+After a Graphile cutover, pause finalization and verify that the Graphile
+switch is off and the encoder has stopped. Check `bur1alrites_private.gallery_processing` for
+`graphile_state` values of `queued`, `running`, or `failed`. Stop if any remain
+or you cannot verify the result. Scan-only workers bypass the exclusions in
+`gallery_processing_scan_exclusions()`. Even reusing an existing manifest can
+publish a failed clip.
+
+Use [Graphile recovery](#recover-a-last-attempt-crash-or-retry-a-failed-clip)
+while Graphile is enabled. After [Graphile rollback](#graphile-rollback), keep
+the sole legacy worker in job mode until the owner resolves all terminal failures.
+Use `HLS_JOBS_ENABLED=true` without `--once` or `HLS_SOURCE_OBJECT`.
 
 ## Separately approved deployment sequence
 
@@ -91,7 +94,8 @@ performs real writes/cleanup. A source filter is not a cleanup disable switch.
    verify promoted ownership/length/type, one durable enqueue, processing and
    ordered immutable output → poster → master → catalogue → job completion.
    Check HLS/poster playback and eventual queue drain. A lost/failed enqueue must
-   retain staging and permit same-session finalization retry without recopy.
+   retain staging and permit same-session finalization retry without recopy
+   until the 24-hour upload session expires.
    Do not manufacture failures in production as an unapproved test shortcut.
 7. **Observe:** monitor missing heartbeats, growing activity ages, scan failures,
    queue freshness/depth/wait, lease expiry and scratch capacity with
@@ -99,19 +103,21 @@ performs real writes/cleanup. A source filter is not a cleanup disable switch.
    48-hour incoming cleanup. This release does not add a probe, new restart
    policy, automatic failover, scaling or cleanup-retirement permission.
 
-An old producer/new consumer is compatible because scans discover unqueued
-masters. A new producer/old or scan-only consumer is also repairable by scans,
-but queued records remain unacknowledged until job consumption resumes. That
-compatibility is a rollback property, not the preferred enablement sequence.
+With the legacy queue, scans discover unqueued masters. In scan-only mode,
+queued records remain unacknowledged until job consumption resumes.
 
 ## Rollback
+
+If Graphile is enabled, follow [Graphile rollback](#graphile-rollback) and stop
+there. The steps below disable legacy jobs. Before starting them, complete the
+[scan-only checks](#before-any-scan-only-run), even after a previous rollback.
 
 1. Disable the application producer first and verify the configuration/deployment
    has taken effect. Keep promoted originals, incoming recovery objects and SQL.
 2. Stop the consumer and confirm it and children dead; do not assume an expired
    lease has fenced R2. An already-started request may commit after lease loss.
 3. Disable the worker gate and run exactly one known scan-only worker/artifact.
-   Scan-only ignores pending-job exclusions and can repair all originals.
+   Scan-only ignores pending-job exclusions.
    Verify fingerprint reuse, catalogue and playback. Keep the prior compatible
    application artifact available if its code must also be restored.
 4. Leave the additive schema and records intact. Do not drop them, reset leases,
@@ -120,6 +126,12 @@ compatibility is a rollback property, not the preferred enablement sequence.
    any uncertain promotion/enqueue/session expiry before manual intervention.
 
 ## Graphile cutover
+
+**Stop here until the Graphile encoder is available.** This checkout contains
+the database contract and a legacy encoder. Record the approved Graphile
+encoder's owner, artifact revision, start command, and queue monitor. Test it
+against the intended Graphile version. The local SQL fixture uses a stand-in.
+Legacy queue counts exclude Graphile work.
 
 `202612210002_gallery_graphile.sql` is an additive, default-off migration after
 `202612120005`. Apply it transactionally as the owning database role after
@@ -149,9 +161,10 @@ recovery, source key, poster, manifest and slug stay under the gallery flow.
 The ID is encoded as text on both first dispatch and retry to preserve bigint
 precision. The gallery row stores the current Graphile ticket ID separately.
 Graphile owns execution, retry timing and mutual exclusion. On each invocation,
-send its gallery ID and a fresh UUID to `start_graphile_gallery`; start returns
-zero rows for stale messages or the same row shape as the legacy claim RPC
-(including `lease_token`, which now carries the attempt token with no expiry).
+send its gallery ID and a fresh UUID to `start_graphile_gallery`. Skip an empty
+result. The RPC checks gallery state, but receives no ticket ID to distinguish
+superseded dispatches. Never replay an old ticket. The returned `lease_token`
+carries the attempt token without an expiry.
 After successful output or a failure, call `finish_graphile_gallery` with that
 token, reporting whether an error is terminal. It returns false for stale
 outcomes. The RPC publishes on success, leaves retrying clips processing, and
@@ -200,12 +213,13 @@ encoder to protect stable R2 writes.
    `select bur1alrites_private.set_gallery_graphile_enabled(false);`. The switch
    atomically returns unfinished Graphile work to the legacy queue and fences
    the old SQL tokens. Published and terminally failed records stay intact.
-3. Start one legacy worker with `HLS_JOBS_ENABLED=true`; leave the application
-   producer on. Validate that returned jobs are claimed and new ones enter the
+3. Start one continuous legacy worker with `HLS_JOBS_ENABLED=true`, no `--once`
+   and no `HLS_SOURCE_OBJECT`. Leave the application producer on.
+   Validate that returned jobs are claimed and new ones enter the
    legacy queue, then resume finalization. Any retained Graphile messages for
    handed-back gallery rows are stale on a future cutover. Leave the migration
-   installed. For a manual scan of a terminally failed item, stop all other
-   encoders before using the existing targeted scan procedure.
+   installed. Verify that terminally failed clips remain excluded from scans.
+   Do not run an unrestricted or targeted scan to retry them.
 
 ## Local preparation evidence and limitations
 

@@ -1,6 +1,3 @@
-// Import-safe orchestration: caught cleanup/source failures are still failed
-// scans for monitoring. Production behavior (continue sources, abort listing
-// failures) and the original diagnostic logs are preserved.
 export function createWorkerCycle({ monitor, cleanup, listSources, processSource, log, logFailure }) {
   return async function runCycle() {
     monitor.beginScan();

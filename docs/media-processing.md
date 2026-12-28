@@ -13,26 +13,30 @@ Supabase and R2 variables. Additional settings:
 | --- | --- | --- |
 | `HLS_SOURCE_PREFIX` | `portfolio-images` | Prefix containing masters and generated output. |
 | `HLS_SOURCE_OBJECT` | Unset | Process one filename relative to the prefix; cleanup still runs. |
-| `HLS_POLL_INTERVAL_SECONDS` | `300` | Delay after each processing cycle. |
+| `HLS_POLL_INTERVAL_SECONDS` | `300` | Interval between reconciliation scans. |
 | `HLS_SEGMENT_SECONDS` | `4` | HLS segment duration. |
 | `HLS_FFMPEG_PRESET` | `slow` | FFmpeg encoding preset. |
 | `HLS_JOBS_ENABLED` | Off | Only exact `true` enables consumption, independently from the application producer. `--once` or a nonempty source filter overrides this to scan-only. |
 
 The worker streams top-level MOV/MP4 masters to temporary disk and encodes one
-source at a time. Reserve room for the source plus all outputs; the preflight
-currently requires source size plus 2 GiB of free temporary space.
+source at a time. Reserve room for the source plus all outputs. When the reported
+size is positive, preflight checks for that size plus 2 GiB of free temporary space.
 Available 540p/720p/1080p profiles do not upscale smaller sources. Current HLS
 encoding is video-only; archival masters are not replaced.
 
-Versioned HLS objects are immutable for one year. The poster and stable master
+Versioned HLS objects carry a one-year immutable cache directive. Their keys
+can still be overwritten. The poster and stable master
 manifest use `no-cache`. Versioned segments/playlists are uploaded before the
 poster and stable master; catalogue publication follows. Fingerprints allow
-unchanged sources to reuse existing output. Temporary working directories are
-removed on success or failure; processing errors are recorded in Supabase.
+unchanged sources to reuse existing output. If the clip is already published
+and has no processing error, a routine scan leaves `updated_at` unchanged.
+Check temporary disk usage after a forced shutdown because the process can
+exit before cleanup.
 
-Each cycle first cleans completed incoming objects older than 48 hours and
-unfinalized processing reservations when their final key is absent.
-This cleanup is not narrowed by `HLS_SOURCE_OBJECT`.
+Each scan checks completed incoming objects older than 48 hours across the
+whole prefix, even with `HLS_SOURCE_OBJECT` set. The worker uses each object's
+session and destination metadata to find a processing reservation. It removes
+that reservation only if the final key is absent.
 
 ## Heartbeat and job processing
 
@@ -68,8 +72,8 @@ the authorized application verifies R2 promotion before enqueueing. Direct table
 access is revoked even for the service role, and the migration asserts effective
 RPC grants, including inherited PUBLIC privileges.
 
-In job mode the sole encoder polls SQL every five seconds, verifies the claimed
-source's upload ownership, and runs the existing sequential processor. A
+The sole encoder waits five seconds after an empty claim. It can claim the next
+job immediately after processing a source. A
 120-second lease renews every 30 seconds; renewal IO is single-flight and RPCs
 time out after ten seconds. Lost/expired leases stop subsequent uploads/catalogue
 writes at processor checkpoints. An in-flight encode may finish before retry;
@@ -89,8 +93,9 @@ The configured scan interval starts after each completed scan; the first scan
 in job mode is due after that interval, not immediately on startup. A long
 encode delays a due scan. After listing R2, the worker requests all pending/
 backoff exclusions as one JSON array so PostgREST row limits cannot truncate it.
-Completed and old/un-enqueued sources remain repairable. An old producer/new
-consumer or a new producer/scan-only consumer remains repairable through scans.
+After the Graphile migration, job-mode scans also exclude queued, running, and
+terminally failed Graphile clips. [Check those exclusions](media-jobs-release.md#before-any-scan-only-run)
+before switching to scan-only mode, including `--once` and filtered runs.
 
 **Run exactly one encoder**, including scanners and targeted repairs. Leases
 serialize live job claims, not R2 writes: an already-started request can commit
@@ -101,23 +106,13 @@ new fencing or takeover guarantee.
 
 ### Queue observations
 
-Only job-mode heartbeats include this exact additional structure:
-
-```ts
-queue: {
-  status: "ok" | "unknown" | "error" | "stale";
-  age_ms: number | null;
-  value: null | {
-    depth: number; runnable: number; delayed: number; leased: number;
-    expired_leases: number; oldest_wait_ms: number | null;
-  };
-}
-```
+The heartbeat reports the **legacy queue only**. A depth of zero can coincide
+with queued Graphile jobs. Check the Graphile encoder's own metrics after
+[cutover](media-jobs-release.md#graphile-cutover).
 
 `queue` is absent with the worker gate off or in `--once`/source-filter modes.
-`public.gallery_processing_queue_stats()` is a service-role-only SECURITY DEFINER
-RPC with an empty search path. It returns exactly these six aggregate fields,
-never queue identities.
+`public.gallery_processing_queue_stats()` returns only aggregate counts and
+wait time. Restrict access to the service role.
 
 Counts include only incomplete records, including archived jobs awaiting
 acknowledgement. A lease is live only when its expiry is strictly in the future.

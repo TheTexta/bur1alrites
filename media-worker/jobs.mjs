@@ -4,8 +4,6 @@ export const JOB_POLL_MS = 5_000;
 export const JOB_LEASE_MS = 120_000;
 export const JOB_RENEW_MS = 30_000;
 
-// The request adapter is service-role authenticated by worker.mjs. No response
-// body, URL, token or job identity is included in new diagnostics/metrics.
 export function createJobClient(request) {
   async function rpc(name, body = {}, signal = AbortSignal.timeout(10_000)) {
     try {
@@ -69,7 +67,6 @@ export function createJobRunner({
         if (ok !== true) lost = true;
         else if (!lost && !stopped) deadline = renewedAt + JOB_LEASE_MS;
       }).catch(() => { lost = true; }).finally(() => { renewing = false; });
-      // Renewal never changes activity: a stuck encode must keep its real age.
     }, JOB_RENEW_MS);
     timer.unref?.();
     monitor.beginJob();
@@ -122,9 +119,6 @@ export function createJobRunner({
   };
 }
 
-// One serialized scheduling step, separately testable without starting a worker.
-// Scans remain due every pollIntervalMs after the last completed scan; they run
-// between jobs, never in parallel with an encoder. Polling does not list R2.
 export function createJobLoop({ runJob, runScan, sleep, now = () => performance.now() }, pollIntervalMs) {
   let nextScanAt = now() + pollIntervalMs;
   return async function step() {

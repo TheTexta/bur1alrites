@@ -21,27 +21,25 @@ cp .env.example .env
 ```
 
 Fill in `.env` for an authorized environment. Keep credentials server-side.
-The worker loads `.env` and then `.env.local` from its working directory.
+Check the working directory, bucket, and source prefix before starting.
+The shell takes precedence, then `.env`, then `.env.local`. A later file
+cannot override an existing value.
 
 **Running the worker writes R2 output and database status, and cleans abandoned
-uploads. A source filter does not disable cleanup.** After approving those effects,
-process one source relative to `HLS_SOURCE_PREFIX`:
+uploads. A source filter does not disable cleanup.** Complete the
+[scan-only checks](../docs/media-jobs-release.md#before-any-scan-only-run) first.
+After approval, process one source relative to `HLS_SOURCE_PREFIX`:
 
 ```bash
 HLS_SOURCE_OBJECT=hero.mov node worker.mjs --once
 ```
 
-Omit the filter to scan all masters; omit `--once` to poll continuously.
+Check `scans_succeeded_total` and `scans_failed_total` in the final heartbeat.
+The worker can exit successfully after a cleanup or source failure.
+
+Omit the filter to scan all masters. Omit `--once` to poll continuously.
 Root-level `npm run hls:worker` and `npm run hls:worker:once` are equivalent entry
 points using the root environment files and dependencies.
-
-## Design
-
-- `worker.mjs` owns startup, polling, FFmpeg and real storage/database IO.
-- `process-source.mjs` owns fingerprint reuse and ordered publication, with
-  injected effects for offline tests.
-- `r2.mjs` owns S3-compatible R2 access and source-version fingerprints.
-- Archival MOV/MP4 files remain separate from generated playback objects.
 
 See [processing operations](../docs/media-processing.md) for configuration,
 publication guarantees, cleanup and the Docker Compose deployment boundary.

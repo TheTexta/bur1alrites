@@ -296,7 +296,7 @@ describe("optional asynchronous queue aggregates", () => {
     await vi.advanceTimersByTimeAsync(0);
     const signal = sampleQueue.mock.calls[0][0];
     expect(signal.aborted).toBe(false);
-    await f.cycle(); // An outstanding stats RPC never delays source processing.
+    await f.cycle();
     expect(f.monitor.snapshot().scans_succeeded_total).toBe(1);
     await vi.advanceTimersByTimeAsync(QUEUE_SAMPLE_TIMEOUT_MS);
     expect(signal.aborted).toBe(true);
