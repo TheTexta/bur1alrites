@@ -6,32 +6,26 @@ import { useEffect, useRef, useState } from "react";
 import type { RenderMode } from "@/lib/browser-render-mode";
 import { createViewportVideoPool } from "@/lib/viewport-video-pool";
 import { getVideoPreviewHref } from "./preview-navigation-bridge";
-import { OPEN_ROOM_EVENT, openVideoRoom } from "./video-room-events";
+import { OPEN_ROOM_EVENT, openVideoRoom, type RoomVideo } from "./video-room-events";
 
 const ACTIVATE_PREVIEW_EVENT = "portfolio:activate-preview";
 const PRELOAD_MARGIN = "25% 0px";
 
 type VideoThumbProps = {
   slug: string;
-  manifestUrl: string;
-  posterUrl: string;
-  width: number;
-  height: number;
-  label: string;
+  video: RoomVideo;
   renderMode: RenderMode;
   playInFrameOnTap: boolean;
 };
 
 export function VideoThumb({
   slug,
-  manifestUrl,
-  posterUrl,
-  width,
-  height,
-  label,
+  video: roomVideo,
   renderMode,
   playInFrameOnTap,
 }: VideoThumbProps) {
+  const { manifestUrl, posterUrl, width, height, label } = roomVideo;
+  const thumbnailRef = useRef<HTMLButtonElement>(null);
   const ref = useRef<HTMLVideoElement>(null);
   const activeRef = useRef(false);
   const poolRef = useRef<ReturnType<typeof createViewportVideoPool> | null>(null);
@@ -90,7 +84,7 @@ export function VideoThumb({
     };
   }, [isWebKitSafe, manifestUrl, playInFrameOnTap, slug]);
 
-  function stopPreview() {
+  function deactivatePreview() {
     activeRef.current = false;
     setIsActive(false);
     setHasFirstFrame(false);
@@ -112,12 +106,14 @@ export function VideoThumb({
     poolRef.current?.activate(slug);
   }
 
-  function deactivatePreview() {
-    stopPreview();
+  function enterRoom() {
+    thumbnailRef.current?.focus({ preventScroll: true });
+    openVideoRoom(roomVideo);
   }
 
-  return (
+  const thumbnail = (
     <button
+      ref={thumbnailRef}
       type="button"
       data-preview-href={getVideoPreviewHref(slug)}
       aria-label={
@@ -128,10 +124,10 @@ export function VideoThumb({
       aria-pressed={playInFrameOnTap ? isActive : undefined}
       data-active={isActive ? "" : undefined}
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") activatePreview();
+        if (!playInFrameOnTap && event.pointerType === "mouse") activatePreview();
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType === "mouse") deactivatePreview();
+        if (!playInFrameOnTap && event.pointerType === "mouse") deactivatePreview();
       }}
       onClick={() => {
         if (playInFrameOnTap) {
@@ -140,14 +136,11 @@ export function VideoThumb({
           return;
         }
 
-        stopPreview();
-        openVideoRoom({ manifestUrl, posterUrl, label, width, height });
+        enterRoom();
       }}
       className={`group relative block min-h-[60px] w-full appearance-none overflow-hidden border-0 p-0 text-inherit ${isWebKitSafe ? "" : `transition-[filter] focus-visible:grayscale-0 focus-visible:invert-0 ${isActive ? "grayscale-0 invert-0" : "grayscale invert"}`}`}
       style={{ aspectRatio: `${width} / ${height}` }}
     >
-      {/* Pointer events stay on the wrapper above, so the hit-test box never moves and
-          hover/invert state can't flicker. */}
       <span className="absolute inset-0 block">
         <video
           ref={ref}
@@ -171,5 +164,22 @@ export function VideoThumb({
         />
       </span>
     </button>
+  );
+
+  return (
+    <>
+      {thumbnail}
+      {playInFrameOnTap && isActive && (
+        <button
+          type="button"
+          data-preview-href={getVideoPreviewHref(slug)}
+          aria-haspopup="dialog"
+          onClick={enterRoom}
+          className="absolute top-0 right-0 z-20 flex min-h-11 items-start p-[5px] leading-[1.35] text-white uppercase underline underline-offset-2 [text-shadow:0_1px_3px_black,0_1px_6px_black] focus-visible:outline-2 focus-visible:-outline-offset-2"
+        >
+          Enter room
+        </button>
+      )}
+    </>
   );
 }

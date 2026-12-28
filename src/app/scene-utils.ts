@@ -67,8 +67,6 @@ export function useReducedMotion() {
   return useSyncExternalStore(subscribeToReducedMotionChange, prefersReducedMotion, getServerRenderCapabilitySnapshot);
 }
 
-// Lets the fully-obscured HeroScene canvas know to stop rendering while VideoRoom covers it,
-// without unmounting it (which would flash a blank frame when the room closes).
 const videoRoomOpenState = { open: false };
 const videoRoomOpenListeners = new Set<() => void>();
 
@@ -87,14 +85,10 @@ export function useVideoRoomOpen() {
   return useSyncExternalStore(subscribeToVideoRoomOpen, () => videoRoomOpenState.open, () => false);
 }
 
-// Shared between the video room's screen shader grain (video-room.tsx) and the gallery preview
-// grain overlay (gallery-grain.tsx) so both use the exact same noise strength.
 export const GRAIN_STRENGTH = 0.035;
 
-// Module-level (not a ref) so the value survives Suspense-driven remounts of whichever component reads it.
 const pointerState = { x: 0, y: 0 };
 
-// Tracks the pointer in normalized (-1..1) viewport coordinates for camera-parallax rigs.
 export function usePointerPosition(enabled = true) {
   const invalidate = useThree((state) => state.invalidate);
 

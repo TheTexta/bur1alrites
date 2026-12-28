@@ -1,6 +1,5 @@
 export const GLASS_TARGET_ID = "contact";
 
-// Page-space tops of the gallery grid and the contact block, read straight from the live DOM.
 export function measureSections() {
   const contact = document.getElementById(GLASS_TARGET_ID);
   const gallery = contact?.previousElementSibling;

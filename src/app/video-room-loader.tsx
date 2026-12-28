@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { GallerySceneItem } from "./gallery-three";
-import { OPEN_ROOM_EVENT, openVideoRoom, type RoomVideo } from "./video-room-events";
+import { OPEN_ROOM_EVENT, openVideoRoom, roomVideoFromItem, type RoomVideo } from "./video-room-events";
 
 const LazyVideoRoom = dynamic(() => import("./video-room").then(module => module.VideoRoom), { ssr: false });
 
@@ -26,15 +26,9 @@ export function VideoRoomLoader({
 
   useEffect(() => {
     const slug = new URLSearchParams(window.location.search).get("video");
-    const item = items.find(entry => entry.slug === slug && entry.manifestUrl);
-    if (!item?.manifestUrl) return;
-    openVideoRoom({
-      manifestUrl: item.manifestUrl,
-      posterUrl: item.previewUrl,
-      label: `${item.title}, ${item.client}, ${item.type}, ${item.year}`,
-      width: item.width,
-      height: item.height,
-    });
+    const item = items.find(entry => entry.slug === slug);
+    const video = item && roomVideoFromItem(item);
+    if (video) openVideoRoom(video);
   }, [items]);
 
   return initialVideo

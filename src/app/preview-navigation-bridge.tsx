@@ -26,7 +26,7 @@ function getPortfolioOrigin() {
       return referrer.origin;
     }
   } catch {
-    // Leave standalone navigation untouched when the referrer is invalid.
+    return null;
   }
 
   return null;

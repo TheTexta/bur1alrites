@@ -71,7 +71,6 @@ export function createViewportVideoPool(
 
   function recover(slug: string) {
     if (!canPlay(slug) || retryTimer !== null || recoveryAttempts >= RECOVERY_DELAYS_MS.length) return;
-    // Do not spend the retry budget while the browser knows it is offline.
     if (browser && !browser.navigator.onLine) return;
     const delay = RECOVERY_DELAYS_MS[recoveryAttempts++];
     retryTimer = setTimeout(() => {
@@ -138,7 +137,6 @@ export function createViewportVideoPool(
       if (!isCurrent(slug, preview) || !canPlay(slug)) return;
       const time = preview.video.currentTime;
       const frames = preview.video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
-      // A short looping clip can have the same media time on consecutive ticks.
       if (!preview.video.paused && (time !== preview.lastTime || frames > preview.lastFrames)) {
         preview.lastTime = time;
         preview.lastFrames = frames;
@@ -152,7 +150,6 @@ export function createViewportVideoPool(
 
   function ensure(slug: string): Preview | null {
     if (disposed || page?.hidden || !manifests.has(slug)) return null;
-    // Mobile visibility is not playback intent, including after a tab restore.
     if (options.preloadVisible === false && active !== slug) return null;
     const existing = previews.get(slug);
     if (existing) return existing;

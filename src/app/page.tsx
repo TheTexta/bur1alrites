@@ -80,7 +80,6 @@ export default async function StorageTestPage() {
           isMobile={isMobile}
         />
 
-        {/* The hero is one viewport tall, so the grid enters as soon as the viewer starts scrolling. */}
         <section
           aria-labelledby="portfolio-heading"
           className="pb-[25svh] min-[768px]:pb-0"

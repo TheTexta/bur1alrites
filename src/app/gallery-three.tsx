@@ -11,7 +11,7 @@ import {
   getVideoPreviewHref,
   openPreviewVideo,
 } from "./preview-navigation-bridge";
-import { OPEN_ROOM_EVENT, openVideoRoom } from "./video-room-events";
+import { galleryLabel, OPEN_ROOM_EVENT, openVideoRoom, roomVideoFromItem } from "./video-room-events";
 import { HERO_EYE_Y, SCREEN_Z } from "./scene-layout";
 import { VideoThumb } from "./video-thumb";
 import { useGalleryTargets } from "./gallery-target-provider";
@@ -19,8 +19,6 @@ import { observeGalleryTargets, type GalleryTargetRegistry } from "./gallery-tar
 import { GALLERY_PREVIEW_ROOT_MARGIN, isInGalleryRenderRange } from "./gallery-visibility";
 
 const GALLERY_HOVER_EVENT = "portfolio:gallery-hover";
-// Fixed in the room just in front of the screen's maximum displacement. Unlike a billboard tied
-// to the camera, this lets pointer drift and the final camera tilt create real scene parallax.
 const GALLERY_WORLD_Z = SCREEN_Z + 9;
 const LABEL_DEPTH = 0.18;
 const LOAD_MARGIN = 1;
@@ -95,27 +93,23 @@ export function GalleryMediaSlot({
   const registerTarget = useCallback((element: HTMLElement | null) => {
     if (element) return registry.register(item.slug, element);
   }, [registry, item.slug]);
-  const label = `${item.title}, ${item.client}, ${item.type}, ${item.year}`;
+  const video = roomVideoFromItem(item);
   const style = { aspectRatio: `${item.width} / ${item.height}` };
 
   if (renderInHtml) {
     return (
       <>
-        {item.manifestUrl ? (
+        {video ? (
           <VideoThumb
             slug={item.slug}
-            manifestUrl={item.manifestUrl}
-            posterUrl={item.previewUrl}
-            width={item.width}
-            height={item.height}
-            label={label}
+            video={video}
             renderMode={renderMode}
             playInFrameOnTap={playInFrameOnTap}
           />
         ) : (
           <button
             type="button"
-            aria-label={`Toggle color for ${label}`}
+            aria-label={`Toggle color for ${galleryLabel(item)}`}
             aria-pressed={revealed}
             onClick={() => setRevealed((current) => !current)}
             className={`relative block min-h-[60px] w-full appearance-none overflow-hidden border-0 bg-[#050505] p-0 text-inherit transition-[filter] hover:grayscale-0 hover:invert-0 focus-visible:grayscale-0 focus-visible:invert-0 [&_img]:block [&_img]:h-auto [&_img]:w-full ${revealed ? "grayscale-0 invert-0" : "grayscale invert"}`}
@@ -140,7 +134,10 @@ export function GalleryMediaSlot({
     ref: registerTarget,
     "data-gallery-plane": index,
     onFocus: (event: React.FocusEvent<HTMLElement>) => {
-      if (registry.get(item.slug) === event.currentTarget) setGalleryHover(registry, item.slug, true);
+      const target = event.currentTarget;
+      if (registry.get(item.slug) === target && target.matches(":focus-visible")) {
+        setGalleryHover(registry, item.slug, true);
+      }
     },
     onBlur: (event: React.FocusEvent<HTMLElement>) => {
       if (registry.get(item.slug) === event.currentTarget) setGalleryHover(registry, item.slug, false);
@@ -148,22 +145,16 @@ export function GalleryMediaSlot({
     style,
   };
 
-  if (item.manifestUrl) {
+  if (video) {
     return (
       <button
         {...interactionProps}
         type="button"
         data-preview-href={getVideoPreviewHref(item.slug)}
-        aria-label={`Open ${label}`}
+        aria-label={`Open ${video.label}`}
         onClick={() => {
           setGalleryHover(registry, item.slug, false);
-          openVideoRoom({
-            manifestUrl: item.manifestUrl!,
-            posterUrl: item.previewUrl,
-            label,
-            width: item.width,
-            height: item.height,
-          });
+          openVideoRoom(video);
         }}
         className="pointer-events-none block min-h-[60px] w-full appearance-none bg-transparent p-0 text-inherit outline-offset-2"
       />
@@ -174,7 +165,7 @@ export function GalleryMediaSlot({
     <span
       {...interactionProps}
       role="img"
-      aria-label={label}
+      aria-label={galleryLabel(item)}
       className="pointer-events-none block min-h-[60px] w-full"
     />
   );
@@ -357,31 +348,27 @@ function GalleryPointerController({
       updateHover(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      // Once keyboard navigation starts, the native invisible buttons own focus/activation.
       if (event.key === "Tab") clearPointer();
     };
     const onClick = (event: MouseEvent) => {
       // detail=0 is a keyboard-generated button click and is handled by GalleryMediaSlot.
-      if (event.detail === 0 || document.querySelector('[role="dialog"]')) return;
+      if (event.detail === 0 || document.querySelector("dialog[open]")) return;
       const target = event.target;
       if (
         target instanceof Element &&
         target.closest("a[href], [data-preview-href]")
       ) return;
       const item = pick(event.clientX, event.clientY);
-      if (!item?.manifestUrl) return;
+      if (!item) return;
+      const video = roomVideoFromItem(item);
+      if (!video) return;
 
       event.preventDefault();
       event.stopPropagation();
       updateHover(null);
       if (openPreviewVideo(item.slug)) return;
-      openVideoRoom({
-        manifestUrl: item.manifestUrl,
-        posterUrl: item.previewUrl,
-        label: `${item.title}, ${item.client}, ${item.type}, ${item.year}`,
-        width: item.width,
-        height: item.height,
-      });
+      registry.get(item.slug)?.focus({ preventScroll: true });
+      openVideoRoom(video);
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
@@ -401,7 +388,7 @@ function GalleryPointerController({
   });
 
   useFrame(() => {
-    if (!pointerActiveRef.current || document.querySelector('[role="dialog"]')) return;
+    if (!pointerActiveRef.current || document.querySelector("dialog[open]")) return;
     updateHover(pick(pointerClientRef.current.x, pointerClientRef.current.y));
   });
 
@@ -430,8 +417,6 @@ const galleryFragmentShader = /* glsl */ `
     vec3 restingColor = vec3(1.0 - grayscale);
     vec3 displayColor = mix(restingColor, texel.rgb, uReveal);
 
-    // Gallery source textures deliberately use NoColorSpace so both static images and the shared
-    // VideoTexture follow this identical decode path without recompiling on every hover swap.
     gl_FragColor = sRGBTransferEOTF(vec4(displayColor, texel.a));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -463,7 +448,6 @@ const galleryLabelFragmentShader = /* glsl */ `
 function createLabelTexture(item: GallerySceneItem, width: number, height: number) {
   const safeWidth = Math.max(width, 1);
   const safeHeight = Math.max(height, 1);
-  // Keep the glyph mask crisp without allocating a second full-resolution card texture.
   const scale = Math.min(2, 512 / safeWidth);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(Math.ceil(safeWidth * scale), 1);

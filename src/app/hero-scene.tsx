@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Text, useTexture } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import { EffectPass, type BloomEffect, type EffectComposer as EffectComposerImpl } from "postprocessing";
 import * as THREE from "three";
 
+import { attachHlsStream } from "@/lib/hls-stream";
 import { measureSections, observedSections } from "./hero-wordmark-motion";
 import { GalleryInScene, type GallerySceneItem } from "./gallery-three";
 import { useGalleryTargets } from "./gallery-target-provider";
@@ -33,12 +34,9 @@ const WORDMARK_FONT = "/fonts/AIxDB-CUMI.TTF";
 // Color channels above 1 stay HDR-bright (toneMapped=false) so Bloom's luminance threshold reads the text as emissive.
 const BASE_EMISSIVE = 1.4;
 const MAX_EMISSIVE = 3.2;
-// Sits on the screen's centre line, so it starts level with the camera's opening eye height.
 const WORDMARK_Y = getHeroScreenLayout().centerY;
-// Rides just clear of the screen's brightest displacement so the video never pierces the glyphs.
 const WORDMARK_Z = SCREEN_Z + SCREEN_DISPLACEMENT + 0.2;
 const WORDMARK_SIZE = 1.6;
-// Thin extruded body: a handful of stacked glyph copies read as solid sides once the camera is off-axis.
 const EXTRUDE_LAYERS = 8;
 const EXTRUDE_STEP = 0.015;
 const HERO_FOV = 50;
@@ -46,16 +44,14 @@ const MOBILE_HERO_DISTANCE_SCALE = 0.80;
 const MOBILE_WORDMARK_SCALE = 0.75;
 const PARALLAX_STRENGTH = 2.4;
 const PARALLAX_EASE = 0.06;
-// Vertical drift is damped so the pointer never fights the scroll-driven rise.
 const PARALLAX_VERTICAL = 0.3;
-// Far enough to clear the top of frame at the wordmark's depth.
 const WORDMARK_RISE = 20;
-// Preserve the artwork's previous visible size after trimming the source from 1070px to 1008px.
-const LOGO_HEIGHT = 5 * (1008 / 1070);
+const ORIGINAL_LOGO_HEIGHT_PX = 1070;
+const TRIMMED_LOGO_HEIGHT_PX = 1008;
+const LOGO_HEIGHT = 5 * (TRIMMED_LOGO_HEIGHT_PX / ORIGINAL_LOGO_HEIGHT_PX);
 const STATUE_FORWARD_OFFSET = 2.5;
 const LOGO_Z = SCREEN_Z + 8 + STATUE_FORWARD_OFFSET;
 const LOGO_Y = FLOOR_Y + LOGO_HEIGHT / 2;
-// Where the camera settles once the contact section is fully in view.
 const CONTACT_EYE_Y = -4.0;
 const DISPLACEMENT_START = 1.0;
 const DISPLACEMENT_FINISH = 4.0;
@@ -68,7 +64,6 @@ type TroikaTextMesh = THREE.Mesh & {
 
 type WordmarkGeometry = { galleryTop: number; contactTop: number };
 
-// Reads live DOM geometry so the descent stays in sync with the gallery/contact sections without prop drilling.
 function useWordmarkGeometry() {
   const geometryRef = useRef<WordmarkGeometry>({ galleryTop: 1, contactTop: Number.POSITIVE_INFINITY });
 
@@ -117,9 +112,6 @@ function currentRise(geometryRef: React.RefObject<WordmarkGeometry>) {
   return { ...rise, displacementProgress };
 }
 
-// Feeds the hero Canvas's frame time to the automatic quality controller - this Canvas is the
-// heaviest, most persistent workload on the page (mirror/bloom/displacement render regardless of
-// scroll position), so it's the right signal for both downgrades and upgrades.
 function ScenePerformanceMonitor({
   recordFrameSample,
 }: {
@@ -131,7 +123,6 @@ function ScenePerformanceMonitor({
   return null;
 }
 
-// The camera holds still at the screen's centre, then drops and tilts down onto the statue at the end.
 function HeroRig({
   geometryRef,
   displacementProgressRef,
@@ -148,10 +139,7 @@ function HeroRig({
   const pointer = usePointerPosition(pointerParallax);
   const target = useMemo(() => new THREE.Vector3(), []);
   const lookAt = useMemo(() => new THREE.Vector3(), []);
-  // Framing distance comes from the un-scaled screen so the oversized one fills more of the frame.
   const fitLayout = useMemo(() => getScreenLayout(HERO_ASPECT), []);
-  // Like the photo-view camera, derive the framing position from the live canvas dimensions.
-  // Narrow viewports move the camera closer so the entire scene keeps its intended visual scale.
   const distance = useMemo(() => {
     const canvasAspect = size.width / Math.max(size.height, 1);
     return (
@@ -160,13 +148,6 @@ function HeroRig({
       (isMobile ? MOBILE_HERO_DISTANCE_SCALE : 1)
     );
   }, [fitLayout, isMobile, size.width, size.height]);
-
-  useEffect(() => {
-    // r3f's documented pattern: mutate the camera in an effect when the viewport changes.
-    /* eslint-disable-next-line react-hooks/immutability */
-    camera.aspect = size.width / Math.max(size.height, 1);
-    camera.updateProjectionMatrix();
-  }, [camera, size]);
 
   useFrame(() => {
     const { contactProgress, displacementProgress } = currentRise(geometryRef);
@@ -180,7 +161,6 @@ function HeroRig({
     );
     // r3f's documented pattern: mutate three.js objects (here, the camera) in useFrame instead of setState.
     camera.position.lerp(target, PARALLAX_EASE);
-    // Gaze swings off the screen and onto the statue, which is what pitches the camera down.
     lookAt.set(
       0,
       camera.position.y + (LOGO_Y - camera.position.y) * contactProgress,
@@ -192,7 +172,6 @@ function HeroRig({
   return null;
 }
 
-// Sits on the mirror floor; the camera's end-of-scroll tilt is what brings it into frame.
 function FloorLogo() {
   const logoTexture = useTexture("/assets/logo.png");
   const material = useMemo(
@@ -246,14 +225,12 @@ function WordmarkGlyphs({
     }
   });
 
-  // Bright-but-flat color (not real lighting) so the text reads as an emissive object under Bloom.
   const textMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
         color: new THREE.Color(BASE_EMISSIVE, BASE_EMISSIVE, BASE_EMISSIVE),
         toneMapped: false,
         fog: false,
-        // Harmless fallback for the (non-post-processed) direct render path; see EffectPass.dithering above for the real fix.
         dithering: true,
       }),
     [],
@@ -261,7 +238,6 @@ function WordmarkGlyphs({
 
   useEffect(() => () => textMaterial.dispose(), [textMaterial]);
 
-  // Dim, non-emissive body so the extruded sides read as depth rather than extra glow under Bloom.
   const sideMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -280,7 +256,6 @@ function WordmarkGlyphs({
   useFrame(() => {
     const { galleryProgress } = currentRise(geometryRef);
     const group = wordmarkGroupRef.current;
-    // Fades out as it clears the top of frame, so it never hangs over the gallery.
     const fade = 1 - galleryProgress;
 
     if (group) {
@@ -301,7 +276,6 @@ function WordmarkGlyphs({
     if (bloomRef.current) {
       const intensity = 0.3 + galleryProgress * 1.4;
       bloomRef.current.intensity = intensity;
-      // Faint wide tail stays proportional so it never out-glows the near-field bloom it's softening.
       if (wideBloomRef.current) wideBloomRef.current.intensity = intensity * 0.2;
     }
   });
@@ -341,7 +315,6 @@ function WordmarkGlyphs({
         </group>
       </group>
 
-      {/* Threshold sits above the video's 1.0 ceiling so only the HDR wordmark blooms, not the footage. */}
       {/* Two bloom passes: a tighter near-field glow plus a very faint, wide tail so the falloff to
           black is imperceptible instead of hitting mipmapBlur's finite mip-chain radius as a hard edge. */}
       <EffectComposer ref={composerRef} frameBufferType={THREE.HalfFloatType}>
@@ -378,6 +351,61 @@ function StaticWordmark({ mobileView }: { mobileView: boolean }) {
   );
 }
 
+function HeroScreen({ manifestUrl, preferNativeHls, mobile, playing, displacementProgressRef }: {
+  manifestUrl: string;
+  preferNativeHls: boolean;
+  mobile: boolean;
+  playing: boolean;
+  displacementProgressRef: React.RefObject<number>;
+}) {
+  const quality = useSceneQuality();
+  const layout = useMemo(() => getHeroScreenLayout(), []);
+  const [media] = useState(() => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.crossOrigin = "anonymous";
+    return video;
+  });
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void attachHlsStream(media, manifestUrl, {
+      startLevel: 0,
+      preferNative: preferNativeHls,
+      lowBandwidth: mobile,
+      signal: abort.signal,
+    }).catch(() => {});
+    return () => abort.abort();
+  }, [media, manifestUrl, mobile, preferNativeHls]);
+
+  useEffect(() => {
+    if (!playing) {
+      media.pause();
+      return;
+    }
+    const play = () => { void media.play().catch(() => {}); };
+    if (media.currentSrc) play();
+    media.addEventListener("loadstart", play);
+    return () => media.removeEventListener("loadstart", play);
+  }, [media, playing]);
+
+  return (
+    <ScreenPanel
+      media={media}
+      layout={layout}
+      displaced
+      displacementProgressRef={displacementProgressRef}
+      segments={quality.screenSegments}
+      displacementDirections={quality.displacementDirections}
+      lightSampleInterval={quality.lightSampleInterval}
+      telemetrySource="hero"
+    />
+  );
+}
+
 type HeroSceneProps = {
   manifestUrl: string;
   galleryItems: GallerySceneItem[];
@@ -399,11 +427,9 @@ export function HeroScene({
   const roomOpen = useVideoRoomOpen();
   const quality = useSceneQuality();
   const recordFrameSample = useSceneFrameRecorder();
-  const screenLayout = useMemo(() => getHeroScreenLayout(), []);
 
   return (
     <>
-      {/* The visual glyph renders on canvas; this keeps the heading in the accessibility tree. */}
       <h1 className="sr-only">{WORDMARK}</h1>
 
       {enabled ? (
@@ -423,7 +449,6 @@ export function HeroScene({
             near: 0.1,
             far: 400,
           }}
-          // VideoRoom fully covers this canvas once open, so freeze the last frame instead of burning GPU behind it.
           frameloop={roomOpen ? "never" : "always"}
           aria-hidden="true"
         >
@@ -436,17 +461,11 @@ export function HeroScene({
           <ScenePerformanceMonitor recordFrameSample={recordFrameSample} />
           <MirrorFloor resolutionScale={quality.mirrorResolutionScale} />
           <RoomShell />
-          <ScreenPanel
+          <HeroScreen
             manifestUrl={manifestUrl}
-            layout={screenLayout}
-            displaced
             displacementProgressRef={displacementProgressRef}
-            segments={quality.screenSegments}
-            displacementDirections={quality.displacementDirections}
-            lightSampleInterval={quality.lightSampleInterval}
             preferNativeHls={preferNativeHls}
-            lowBandwidth={mobileView}
-            telemetrySource="hero"
+            mobile={mobileView}
             playing={!roomOpen}
           />
           {!mobileView ? (
