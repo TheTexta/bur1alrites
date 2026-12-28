@@ -200,35 +200,83 @@ async function checkMissingGalleryMedia(page) {
   await page.getByRole("dialog", { name: /^Gamma,/ }).waitFor();
 }
 
+async function holdSceneFont(page) {
+  const releaseFont = Promise.withResolvers();
+  await page.route("**/fonts/*.TTF", async route => {
+    // Hold the 3D text request while allowing the HTML wordmark's CSS font.
+    if (route.request().resourceType() !== "font") await releaseFont.promise;
+    return route.fallback();
+  });
+  return releaseFont.resolve;
+}
+
+async function checkFocusFallback(page) {
+  const releaseFont = await holdSceneFont(page);
+  const alpha = page.getByRole("button", { name: /^Open Alpha,/ });
+  const gamma = page.getByRole("button", { name: /^Open Gamma,/ });
+  const hasNativeFocus = button => button.matches(":focus-visible") && getComputedStyle(button).outlineStyle !== "none";
+  try {
+    await page.goto(base, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-gallery-plane]").first().waitFor();
+    await page.keyboard.press("Tab");
+    assert(await alpha.evaluate(hasNativeFocus), "Keyboard focus stays visible while the 3D font loads.");
+    await page.keyboard.press("Tab");
+    assert(await gamma.evaluate(hasNativeFocus), "The native outline follows Tab before the first frame.");
+  } finally {
+    releaseFont();
+  }
+  await page.waitForFunction(() => !!window.__rise);
+  await page.mouse.move(3, 4);
+  await checkFocusEdge(page, gamma);
+  assert.equal(await gamma.evaluate(button => getComputedStyle(button).outlineStyle), "none");
+  const contextLoss = await page.locator(".webgl-viewport canvas").evaluateHandle(canvas =>
+    canvas.getContext("webgl2").getExtension("WEBGL_lose_context"));
+  await contextLoss.evaluate(extension => extension.loseContext());
+  await page.waitForFunction(hasNativeFocus, await gamma.elementHandle(), { timeout: 5000 });
+  await contextLoss.evaluate(extension => extension.restoreContext());
+  await checkFocusEdge(page, gamma);
+  assert.equal(await gamma.evaluate(button => getComputedStyle(button).outlineStyle), "none");
+}
+
+async function checkHeroOpening(hero) {
+  const releaseFont = await holdSceneFont(hero);
+  const segment = Promise.withResolvers();
+  const firstSegment = /\/streams\/hero\/playback0\.ts$/;
+  const fallbackDelay = "60s";
+  await hero.route(firstSegment, async route => {
+    await segment.promise;
+    return route.fallback();
+  });
+  try {
+    await Promise.all([
+      hero.waitForRequest(firstSegment),
+      hero.goto(base, { waitUntil: "commit" }),
+    ]);
+    await hero.addStyleTag({ content: `.hero-opening { animation-delay: ${fallbackDelay} !important; }` });
+  } finally {
+    releaseFont();
+  }
+  try {
+    await hero.waitForFunction(() => !!window.__rise);
+    assert(await hero.locator(".hero-opening").evaluate((mask, delay) => {
+      const style = getComputedStyle(mask);
+      return style.backgroundColor === "rgb(0, 0, 0)" && style.opacity === "1" && style.animationDelay === delay;
+    }, fallbackDelay), "The opening stays black until a video frame is available.");
+  } finally {
+    segment.resolve();
+  }
+  await hero.waitForFunction(() => window.__getSceneQualityTelemetry?.().videos.hero?.mediaTime > 0);
+  await hero.waitForFunction(() => getComputedStyle(document.querySelector(".hero-opening")).opacity === "0",
+    null, { timeout: 5000 });
+  await waitForRenderedFrame(hero, "After the opening fade", "video");
+}
+
 try {
   // Reduced motion removes the canvas, and programmatic scrolling bypasses touch chaining.
   const animated = await context({ ...devices["Pixel 7"], reducedMotion: "no-preference" });
   const hero = await animated.newPage();
   hero.on("pageerror", error => errors.push(error.message));
-  const releaseFont = Promise.withResolvers();
-  await hero.route("**/fonts/*.TTF", async route => {
-    // Hold the 3D text request while allowing the HTML wordmark's CSS font.
-    if (route.request().resourceType() !== "font") await releaseFont.promise;
-    return route.fallback();
-  });
-  try {
-    await Promise.all([
-      hero.waitForRequest(/\/streams\/hero\/playback0\.ts$/),
-      hero.goto(base, { waitUntil: "commit" }),
-    ]);
-  } finally {
-    releaseFont.resolve();
-  }
-  await hero.locator(".webgl-viewport canvas").waitFor();
-  await hero.waitForFunction(() => window.__getSceneQualityTelemetry?.().videos.hero?.mediaTime > 0);
-  const fadedFromBlack = await hero.locator(".hero-opening").evaluate(async mask => {
-    const [fade] = mask.getAnimations();
-    if (!fade || getComputedStyle(mask).backgroundColor !== "rgb(0, 0, 0)") return false;
-    await fade.finished;
-    return getComputedStyle(mask).opacity === "0";
-  });
-  assert(fadedFromBlack, "The animated hero opens with a fade from black.");
-  await waitForRenderedFrame(hero, "After the opening fade", "video");
+  await checkHeroOpening(hero);
   const firstCard = hero.locator("#portfolio-gallery article").first();
   assert(await firstCard.evaluate(card => card.getBoundingClientRect().top >= innerHeight));
   const session = await animated.newCDPSession(hero);
@@ -378,6 +426,8 @@ try {
 
   const gallery = await webgl.newPage();
   gallery.on("pageerror", error => errors.push(error.message));
+  await checkFocusFallback(gallery);
+  console.log("PASS keyboard focus before the first gallery frame and across WebGL context loss.");
   await checkGalleryFocus(gallery);
   console.log("PASS desktop mouse and keyboard room activation and focus restoration.");
   await checkMissingGalleryMedia(gallery);
