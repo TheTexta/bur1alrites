@@ -70,6 +70,26 @@
 	overscroll-behavior-y: auto;
 }
 
+main:has(canvas[data-gallery-ready]) button[data-gallery-plane] {
+	outline: none;
+}
+
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+	.hero-opening {
+		position: absolute;
+		inset: 0 0 auto;
+		height: 100svh;
+		z-index: 20;
+		pointer-events: none;
+		background: #000;
+		animation: reveal-hero 500ms var(--ease-in-out) 2.5s forwards;
+	}
+}
+
+@keyframes reveal-hero {
+	to { opacity: 0; }
+}
+
 @media (max-width: 767px) {
 	html {
 		overscroll-behavior: none;

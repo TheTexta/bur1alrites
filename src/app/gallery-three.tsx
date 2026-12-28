@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -407,6 +407,8 @@ const galleryVertexShader = /* glsl */ `
 const galleryFragmentShader = /* glsl */ `
   uniform sampler2D uTexture;
   uniform float uReveal;
+  uniform bool uFocusVisible;
+  uniform vec2 uCardSize;
   varying vec2 vUv;
 
   #include <common>
@@ -417,7 +419,15 @@ const galleryFragmentShader = /* glsl */ `
     vec3 restingColor = vec3(1.0 - grayscale);
     vec3 displayColor = mix(restingColor, texel.rgb, uReveal);
 
-    gl_FragColor = sRGBTransferEOTF(vec4(displayColor, texel.a));
+    if (uFocusVisible) {
+      vec2 inset = min(vUv, 1.0 - vUv) * uCardSize;
+      float edge = min(inset.x, inset.y);
+      if (edge < 3.0) {
+        displayColor = edge < 2.0 ? vec3(0.45, 0.78, 1.0) : vec3(0.02);
+      }
+    }
+
+    gl_FragColor = sRGBTransferEOTF(vec4(displayColor, uFocusVisible ? 1.0 : texel.a));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -514,6 +524,8 @@ function GalleryPlane({
     () => ({
       uTexture: { value: null as THREE.Texture | null },
       uReveal: { value: 0 },
+      uFocusVisible: { value: false },
+      uCardSize: { value: new THREE.Vector2() },
     }),
     [],
   );
@@ -629,12 +641,13 @@ function GalleryPlane({
     const nextTexture = videoIsReady ? playback.videoTexture : posterRef.current;
 
     if (activeTextureRef.current !== nextTexture) {
+      if (!activeTextureRef.current) material.uniforms.uReveal.value = 0;
       activeTextureRef.current = nextTexture;
       material.uniforms.uTexture.value = nextTexture;
       labelMaterial.uniforms.uTexture.value = nextTexture;
     }
 
-    group.visible = inRenderRange && nextTexture !== null && labelRef.current !== null;
+    group.visible = inRenderRange && labelRef.current !== null && (nextTexture !== null || item.manifestUrl !== null);
     if (!group.visible) return;
 
     const galleryDistance = Math.max(camera.position.z - GALLERY_WORLD_Z, camera.near);
@@ -656,13 +669,16 @@ function GalleryPlane({
       1,
     );
 
-    const reveal = THREE.MathUtils.damp(
+    // Three binds an empty black texture until a poster or video frame is available.
+    const reveal = nextTexture === null ? 1 : THREE.MathUtils.damp(
       material.uniforms.uReveal.value,
       playback.hoveredSlug === item.slug ? 1 : 0,
       REVEAL_EASE,
       delta,
     );
     material.uniforms.uReveal.value = reveal;
+    material.uniforms.uFocusVisible.value = element === document.activeElement && element.matches(":focus-visible");
+    material.uniforms.uCardSize.value.set(rect.width, rect.height);
     labelMaterial.uniforms.uReveal.value = reveal;
   });
 
@@ -721,6 +737,7 @@ export function GalleryInScene({
     videoTexture: null,
   });
   const targetsRef = useRef<GalleryTargets>(new Map());
+  const canvas = useThree((state) => state.gl.domElement);
   const geometry = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
   const loader = useMemo(() => {
     const nextLoader = new THREE.TextureLoader();
@@ -729,6 +746,21 @@ export function GalleryInScene({
   }, []);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
+
+  useLayoutEffect(() => {
+    const restoreOutline = () => canvas.removeAttribute("data-gallery-ready");
+    canvas.addEventListener("webglcontextlost", restoreOutline);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", restoreOutline);
+      restoreOutline();
+    };
+  }, [canvas]);
+
+  useFrame(({ gl }) => {
+    if (!canvas.hasAttribute("data-gallery-ready") && !gl.getContext().isContextLost()) {
+      canvas.setAttribute("data-gallery-ready", "");
+    }
+  }, 2);
 
   return (
     <>
