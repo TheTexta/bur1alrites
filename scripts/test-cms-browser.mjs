@@ -732,7 +732,7 @@ try {
   await saveBeta.click();
   await beta.getByText("Changes saved.").waitFor();
   await clickHeader("Media");
-  await revisedMedia.waitFor();
+  await revisedMedia.getByText("archived", { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(await revisedMedia.locator('a[href="/?video=beta"]').count(), 0);
   await clickHeader("Gallery");
   await beta.getByLabel("Visibility").selectOption("published");

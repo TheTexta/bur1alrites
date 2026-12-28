@@ -193,6 +193,9 @@ try {
   assert(await phoneRoom.locator("video").evaluate(video => !video.paused));
   const phoneClose = phoneRoom.getByRole("button", { name: "Close" });
   assert((await phoneClose.boundingBox()).x > width / 2, "Close stays on the right without movement instructions.");
+  await hero.waitForFunction(() => getComputedStyle(document.querySelector("dialog .room-controls")).opacity === "0");
+  await phoneRoom.locator("canvas").tap();
+  await phoneRoom.getByRole("button", { name: "Play", exact: true }).waitFor();
   await phoneClose.tap();
   await phoneRoom.waitFor({ state: "detached" });
   await hero.waitForFunction(() => window.__getSceneQualityTelemetry().videos.hero?.paused === false);
