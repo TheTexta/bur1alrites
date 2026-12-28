@@ -26,7 +26,7 @@ import {
   getScrollRise,
   screenFitDistance,
 } from "./scene-layout";
-import { useMobileView, useRenderingEnabled, usePointerPosition, useVideoRoomOpen } from "./scene-utils";
+import { isWebGLAvailable, useMobileView, useRenderingEnabled, usePointerPosition, useVideoRoomOpen } from "./scene-utils";
 import { useSceneFrameRecorder, useSceneQuality } from "./scene-quality";
 
 const WORDMARK = "bur1alrites";
@@ -351,46 +351,21 @@ function StaticWordmark({ mobileView }: { mobileView: boolean }) {
   );
 }
 
-function HeroScreen({ manifestUrl, preferNativeHls, mobile, playing, displacementProgressRef }: {
-  manifestUrl: string;
-  preferNativeHls: boolean;
-  mobile: boolean;
-  playing: boolean;
+function HeroScreen({ media, onFirstFrame, displacementProgressRef }: {
+  media: HTMLVideoElement;
+  onFirstFrame: () => void;
   displacementProgressRef: React.RefObject<number>;
 }) {
   const quality = useSceneQuality();
   const layout = useMemo(() => getHeroScreenLayout(), []);
-  const [media] = useState(() => {
-    const video = document.createElement("video");
-    video.muted = true;
-    video.loop = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.crossOrigin = "anonymous";
-    return video;
-  });
+  const drawn = useRef(false);
 
-  useEffect(() => {
-    const abort = new AbortController();
-    void attachHlsStream(media, manifestUrl, {
-      startLevel: 0,
-      preferNative: preferNativeHls,
-      lowBandwidth: mobile,
-      signal: abort.signal,
-    }).catch(() => {});
-    return () => abort.abort();
-  }, [media, manifestUrl, mobile, preferNativeHls]);
-
-  useEffect(() => {
-    if (!playing) {
-      media.pause();
-      return;
-    }
-    const play = () => { void media.play().catch(() => {}); };
-    if (media.currentSrc) play();
-    media.addEventListener("loadstart", play);
-    return () => media.removeEventListener("loadstart", play);
-  }, [media, playing]);
+  // Run after the EffectComposer draws at priority 1.
+  useFrame(() => {
+    if (drawn.current || media.readyState < media.HAVE_CURRENT_DATA || !media.videoWidth) return;
+    drawn.current = true;
+    onFirstFrame();
+  }, 2);
 
   return (
     <ScreenPanel
@@ -413,73 +388,121 @@ type HeroSceneProps = {
   isMobile: boolean;
 };
 
-export function HeroScene({
+function AnimatedHero({
   manifestUrl,
   galleryItems,
   preferNativeHls,
-  isMobile,
-}: HeroSceneProps) {
+  isMobile: mobileView,
+  onFirstFrame,
+}: HeroSceneProps & { onFirstFrame: () => void }) {
   const galleryTargets = useGalleryTargets();
   const geometryRef = useWordmarkGeometry();
   const displacementProgressRef = useRef(DISPLACEMENT_START);
-  const enabled = useRenderingEnabled();
-  const mobileView = useMobileView(isMobile);
   const roomOpen = useVideoRoomOpen();
   const quality = useSceneQuality();
   const recordFrameSample = useSceneFrameRecorder();
+  const [media] = useState(() => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.crossOrigin = "anonymous";
+    return video;
+  });
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void attachHlsStream(media, manifestUrl, {
+      startLevel: 0,
+      preferNative: preferNativeHls,
+      lowBandwidth: mobileView,
+      signal: abort.signal,
+    }).catch(() => {});
+    return () => abort.abort();
+  }, [media, manifestUrl, mobileView, preferNativeHls]);
+
+  useEffect(() => {
+    if (roomOpen) {
+      media.pause();
+      return;
+    }
+    const play = () => { void media.play().catch(() => {}); };
+    if (media.currentSrc) play();
+    media.addEventListener("loadstart", play);
+    return () => media.removeEventListener("loadstart", play);
+  }, [media, roomOpen]);
+
+  return (
+    <Canvas
+      className="webgl-viewport pointer-events-none z-10"
+      dpr={quality.dpr}
+      // MSAA and precision are fixed at context creation; mobile gets the cheaper context.
+      gl={{
+        antialias: !mobileView,
+        alpha: true,
+        powerPreference: "high-performance",
+        precision: mobileView ? "mediump" : "highp",
+      }}
+      camera={{
+        position: [0, 0, SCREEN_Z + 30],
+        fov: HERO_FOV + (mobileView ? MOBILE_FOV_INCREASE : 0),
+        near: 0.1,
+        far: 400,
+      }}
+      frameloop={roomOpen ? "never" : "always"}
+      aria-hidden="true"
+    >
+      <HeroRig
+        geometryRef={geometryRef}
+        displacementProgressRef={displacementProgressRef}
+        pointerParallax={!mobileView}
+        isMobile={mobileView}
+      />
+      <ScenePerformanceMonitor recordFrameSample={recordFrameSample} />
+      <MirrorFloor resolutionScale={quality.mirrorResolutionScale} />
+      <RoomShell />
+      <HeroScreen
+        media={media}
+        onFirstFrame={onFirstFrame}
+        displacementProgressRef={displacementProgressRef}
+      />
+      {!mobileView ? (
+        <GalleryInScene registry={galleryTargets} items={galleryItems} preferNative={preferNativeHls} />
+      ) : null}
+      <Suspense fallback={null}>
+        <FloorLogo />
+      </Suspense>
+      <WordmarkGlyphs
+        geometryRef={geometryRef}
+        wideBloomLevels={quality.wideBloomLevels}
+        mobileView={mobileView}
+      />
+    </Canvas>
+  );
+}
+
+export function HeroScene(props: HeroSceneProps) {
+  const enabled = useRenderingEnabled();
+  const mobileView = useMobileView(props.isMobile);
+  const openingRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (openingRef.current && !isWebGLAvailable()) openingRef.current.hidden = true;
+  }, []);
+
+  function revealHero() {
+    const fade = openingRef.current?.getAnimations()[0];
+    const timing = fade?.effect?.getComputedTiming();
+    if (fade && timing?.progress === null) fade.currentTime = timing.delay ?? 0;
+  }
 
   return (
     <>
       <h1 className="sr-only">{WORDMARK}</h1>
-
+      <div ref={openingRef} className="hero-opening" aria-hidden="true" />
       {enabled ? (
-        <Canvas
-          className="webgl-viewport pointer-events-none z-10"
-          dpr={quality.dpr}
-          // MSAA and precision are fixed at context creation; mobile gets the cheaper context.
-          gl={{
-            antialias: !mobileView,
-            alpha: true,
-            powerPreference: "high-performance",
-            precision: mobileView ? "mediump" : "highp",
-          }}
-          camera={{
-            position: [0, 0, SCREEN_Z + 30],
-            fov: HERO_FOV + (mobileView ? MOBILE_FOV_INCREASE : 0),
-            near: 0.1,
-            far: 400,
-          }}
-          frameloop={roomOpen ? "never" : "always"}
-          aria-hidden="true"
-        >
-          <HeroRig
-            geometryRef={geometryRef}
-            displacementProgressRef={displacementProgressRef}
-            pointerParallax={!mobileView}
-            isMobile={mobileView}
-          />
-          <ScenePerformanceMonitor recordFrameSample={recordFrameSample} />
-          <MirrorFloor resolutionScale={quality.mirrorResolutionScale} />
-          <RoomShell />
-          <HeroScreen
-            manifestUrl={manifestUrl}
-            displacementProgressRef={displacementProgressRef}
-            preferNativeHls={preferNativeHls}
-            mobile={mobileView}
-            playing={!roomOpen}
-          />
-          {!mobileView ? (
-            <GalleryInScene registry={galleryTargets} items={galleryItems} preferNative={preferNativeHls} />
-          ) : null}
-          <Suspense fallback={null}>
-            <FloorLogo />
-          </Suspense>
-          <WordmarkGlyphs
-            geometryRef={geometryRef}
-            wideBloomLevels={quality.wideBloomLevels}
-            mobileView={mobileView}
-          />
-        </Canvas>
+        <AnimatedHero {...props} isMobile={mobileView} onFirstFrame={revealHero} />
       ) : (
         <StaticWordmark mobileView={mobileView} />
       )}

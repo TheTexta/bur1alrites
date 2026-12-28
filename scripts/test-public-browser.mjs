@@ -205,9 +205,30 @@ try {
   const animated = await context({ ...devices["Pixel 7"], reducedMotion: "no-preference" });
   const hero = await animated.newPage();
   hero.on("pageerror", error => errors.push(error.message));
-  await hero.goto(base);
+  const releaseFont = Promise.withResolvers();
+  await hero.route("**/fonts/*.TTF", async route => {
+    // Hold the 3D text request while allowing the HTML wordmark's CSS font.
+    if (route.request().resourceType() !== "font") await releaseFont.promise;
+    return route.fallback();
+  });
+  try {
+    await Promise.all([
+      hero.waitForRequest(/\/streams\/hero\/playback0\.ts$/),
+      hero.goto(base, { waitUntil: "commit" }),
+    ]);
+  } finally {
+    releaseFont.resolve();
+  }
   await hero.locator(".webgl-viewport canvas").waitFor();
   await hero.waitForFunction(() => window.__getSceneQualityTelemetry?.().videos.hero?.mediaTime > 0);
+  const fadedFromBlack = await hero.locator(".hero-opening").evaluate(async mask => {
+    const [fade] = mask.getAnimations();
+    if (!fade || getComputedStyle(mask).backgroundColor !== "rgb(0, 0, 0)") return false;
+    await fade.finished;
+    return getComputedStyle(mask).opacity === "0";
+  });
+  assert(fadedFromBlack, "The animated hero opens with a fade from black.");
+  await waitForRenderedFrame(hero, "After the opening fade", "video");
   const firstCard = hero.locator("#portfolio-gallery article").first();
   assert(await firstCard.evaluate(card => card.getBoundingClientRect().top >= innerHeight));
   const session = await animated.newCDPSession(hero);
