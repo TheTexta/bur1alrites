@@ -526,22 +526,7 @@ function GalleryPlane({
     [],
   );
 
-  useEffect(() => {
-    const targets = targetsRef.current;
-    const mesh = meshRef.current;
-    if (mesh) targets.set(item.slug, mesh);
-
-    return () => {
-      if (targets.get(item.slug) === mesh) targets.delete(item.slug);
-      loadVersionRef.current += 1;
-      posterRef.current?.dispose();
-      posterRef.current = null;
-      labelRef.current?.dispose();
-      labelRef.current = null;
-    };
-  }, [item.slug, targetsRef]);
-
-  const releasePoster = () => {
+  const releasePoster = useCallback(() => {
     loadVersionRef.current += 1;
     posterRef.current?.dispose();
     posterRef.current = null;
@@ -558,7 +543,18 @@ function GalleryPlane({
       labelMaterialRef.current.uniforms.uTexture.value = null;
       labelMaterialRef.current.uniforms.uLabels.value = null;
     }
-  };
+  }, [playbackRef]);
+
+  useEffect(() => {
+    const targets = targetsRef.current;
+    const mesh = meshRef.current;
+    if (mesh) targets.set(item.slug, mesh);
+
+    return () => {
+      if (targets.get(item.slug) === mesh) targets.delete(item.slug);
+      releasePoster();
+    };
+  }, [item.slug, releasePoster, targetsRef]);
 
   const ensureLabel = (width: number, height: number) => {
     const previous = labelSizeRef.current;
